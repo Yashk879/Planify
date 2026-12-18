@@ -1,0 +1,17 @@
+
+services:
+  postgres:
+    image: postgres:18
+    container_name: planify-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: planify_user
+      POSTGRES_PASSWORD: planify_password
+      POSTGRES_DB: planify_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - planify_postgres_data:/var/lib/postgresql
+
+volumes:
+  planify_postgres_data:

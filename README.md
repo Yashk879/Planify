@@ -1,0 +1,1 @@
+Invoke-RestMethod http://localhost:3000/health

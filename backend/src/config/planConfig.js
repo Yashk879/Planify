@@ -1,0 +1,5 @@
+const MAX_PLACE_SUGGESTIONS_PER_MEMBER = 5;
+
+module.exports = {
+    MAX_PLACE_SUGGESTIONS_PER_MEMBER
+};
