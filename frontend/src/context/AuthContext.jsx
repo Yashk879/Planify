@@ -18,22 +18,25 @@ import {
     uploadProfileAvatar
 } from "../services/userService";
 
+import {
+    connectSocket,
+    disconnectSocket
+} from "../socket/socket";
+
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
 
-    // Check existing authentication session
+    // Check existing authentication session.
     const checkAuth = async () => {
         try {
             const response = await getCurrentUser();
             setUser(response.user);
-        }
-        catch (err) {
+        } catch (err) {
             setUser(null);
-        }
-        finally {
+        } finally {
             setLoading(false);
         }
     };
@@ -42,7 +45,20 @@ export const AuthProvider = ({ children }) => {
         checkAuth();
     }, []);
 
-    // Register user
+    // Connect or disconnect the socket based on authentication.
+    useEffect(() => {
+        if (user?.id) {
+            connectSocket();
+        } else {
+            disconnectSocket();
+        }
+
+        return () => {
+            disconnectSocket();
+        };
+    }, [user?.id]);
+
+    // Register user.
     const register = async (userData) => {
         const response = await registerUser(userData);
 
@@ -53,7 +69,7 @@ export const AuthProvider = ({ children }) => {
         return response;
     };
 
-    // Login user
+    // Login user.
     const login = async (credentials) => {
         const response = await loginUser(credentials);
 
@@ -64,7 +80,7 @@ export const AuthProvider = ({ children }) => {
         return response;
     };
 
-    // Update user profile
+    // Update user profile.
     const updateProfile = async (profileData) => {
         const response = await updateUserProfile(profileData);
 
@@ -74,22 +90,23 @@ export const AuthProvider = ({ children }) => {
 
         return response;
     };
-// Upload profile picture
-const uploadAvatar = async (image) => {
-    const response = await uploadProfileAvatar(image);
 
-    if (response.user) {
-        setUser(response.user);
-    }
+    // Upload profile picture.
+    const uploadAvatar = async (image) => {
+        const response = await uploadProfileAvatar(image);
 
-    return response;
-};
-    // Logout user
+        if (response.user) {
+            setUser(response.user);
+        }
+
+        return response;
+    };
+
+    // Logout user.
     const logout = async () => {
         try {
             await logoutUser();
-        }
-        finally {
+        } finally {
             setUser(null);
         }
     };
@@ -113,7 +130,7 @@ const uploadAvatar = async (image) => {
     );
 };
 
-// Custom hook for accessing authentication context
+// Custom hook for accessing authentication context.
 export const useAuth = () => {
     const context = useContext(AuthContext);
 

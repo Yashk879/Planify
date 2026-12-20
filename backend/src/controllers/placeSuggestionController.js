@@ -476,6 +476,7 @@ const deletePlaceSuggestion = async (req, res) => {
 };
 
 // Vote for a place or change the current user's vote
+
 const voteForPlace = async (req, res) => {
     let client;
     let transactionStarted = false;
@@ -509,7 +510,13 @@ const voteForPlace = async (req, res) => {
             });
         }
 
-        const membership = await checkMembership(client, planId, userId);
+        // Both creator and invited members must be registered
+        // in plan_members. The creator is inserted at plan creation.
+        const membership = await checkMembership(
+            client,
+            planId,
+            userId
+        );
 
         if (!membership) {
             await client.query("ROLLBACK");
@@ -538,6 +545,8 @@ const voteForPlace = async (req, res) => {
             });
         }
 
+        // One vote per user per suggestion.
+        // Voting on another suggestion creates another vote.
         const result = await client.query(
             `INSERT INTO place_votes (
                 plan_id,
@@ -545,10 +554,8 @@ const voteForPlace = async (req, res) => {
                 user_id
              )
              VALUES ($1, $2, $3)
-             ON CONFLICT (plan_id, user_id)
-             DO UPDATE SET
-                suggestion_id = EXCLUDED.suggestion_id,
-                created_at = NOW()
+             ON CONFLICT (plan_id, suggestion_id, user_id)
+             DO NOTHING
              RETURNING *`,
             [planId, suggestionId, userId]
         );
@@ -563,9 +570,12 @@ const voteForPlace = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Your vote has been recorded.",
-            vote: result.rows[0]
+            message: result.rows.length
+                ? "Your vote has been recorded."
+                : "You have already voted for this place.",
+            vote: result.rows[0] || null
         });
+
     } catch (err) {
         if (client && transactionStarted) {
             await client.query("ROLLBACK").catch(() => {});
@@ -577,94 +587,12 @@ const voteForPlace = async (req, res) => {
             success: false,
             message: "Failed to record your vote."
         });
+
     } finally {
         if (client) client.release();
     }
 };
 
-// Remove the current user's vote
-const removePlaceVote = async (req, res) => {
-    let client;
-    let transactionStarted = false;
-
-    try {
-        const { planId } = req.params;
-        const userId = req.user.userId;
-
-        if (!isValidUUID(planId)) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid plan ID."
-            });
-        }
-
-        client = await pool.connect();
-
-        await client.query("BEGIN");
-        transactionStarted = true;
-
-        const availability = await checkPlanAvailability(client, planId);
-
-        if (availability.error) {
-            await client.query("ROLLBACK");
-            transactionStarted = false;
-
-            return res.status(availability.status).json({
-                success: false,
-                message: availability.error
-            });
-        }
-
-        const membership = await checkMembership(client, planId, userId);
-
-        if (!membership) {
-            await client.query("ROLLBACK");
-            transactionStarted = false;
-
-            return res.status(403).json({
-                success: false,
-                message: "You are not a member of this plan."
-            });
-        }
-
-        const result = await client.query(
-            `DELETE FROM place_votes
-             WHERE plan_id = $1 AND user_id = $2
-             RETURNING id`,
-            [planId, userId]
-        );
-
-        await client.query("COMMIT");
-        transactionStarted = false;
-
-        emitPlanEvent(planId, "place-vote-updated", {
-            suggestionId: null,
-            userId
-        });
-
-        return res.status(200).json({
-            success: true,
-            message: result.rows.length
-                ? "Your vote has been removed."
-                : "You had not voted for any place."
-        });
-    } catch (err) {
-        if (client && transactionStarted) {
-            await client.query("ROLLBACK").catch(() => {});
-        }
-
-        console.error("Remove Place Vote Error:", err);
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to remove your vote."
-        });
-    } finally {
-        if (client) client.release();
-    }
-};
-
-// Add a suggestion to the Selected Places list (creator only).
 // This does NOT finalize the plan or change its status.
 const addSelectedPlace = async (req, res) => {
     let client;
@@ -874,7 +802,6 @@ module.exports = {
     addPlaceSuggestion,
     deletePlaceSuggestion,
     voteForPlace,
-    removePlaceVote,
     addSelectedPlace,
     removeSelectedPlace
 };

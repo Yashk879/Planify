@@ -1,7 +1,7 @@
 -- =========================================
 -- PLANIFY DATABASE SCHEMA
--- Existing tables are preserved. This file is
--- safe to run against an existing Planify DB.
+-- Existing tables are preserved.
+-- Safe to run against an existing Planify DB.
 -- =========================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -37,34 +37,14 @@ CREATE TABLE IF NOT EXISTS plans (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS plan_invite_history (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ALTER TABLE plans
+    ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ;
 
-    plan_id UUID
-        REFERENCES plans(id) ON DELETE SET NULL,
+CREATE INDEX IF NOT EXISTS idx_plans_creator_id
+    ON plans(creator_id);
 
-    invited_by UUID NOT NULL
-        REFERENCES users(id) ON DELETE CASCADE,
-
-    user_id UUID NOT NULL
-        REFERENCES users(id) ON DELETE CASCADE,
-
-    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-
-    CONSTRAINT unique_plan_invite_history
-        UNIQUE (plan_id, user_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_plan_invite_history_invited_by
-ON plan_invite_history(invited_by);
-
-CREATE INDEX IF NOT EXISTS idx_plan_invite_history_user
-ON plan_invite_history(user_id);
-
-ALTER TABLE plans ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ;
-
-CREATE INDEX IF NOT EXISTS idx_plans_creator_id ON plans(creator_id);
-CREATE INDEX IF NOT EXISTS idx_plans_scheduled_at ON plans(scheduled_at);
+CREATE INDEX IF NOT EXISTS idx_plans_scheduled_at
+    ON plans(scheduled_at);
 
 -- 3. PLAN MEMBERS
 CREATE TABLE IF NOT EXISTS plan_members (
@@ -77,9 +57,44 @@ CREATE TABLE IF NOT EXISTS plan_members (
     UNIQUE (plan_id, user_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_plan_members_user_id ON plan_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_plan_members_user_id
+    ON plan_members(user_id);
 
--- 4. PLAN INVITES
+-- Ensure existing plan creators are also members.
+INSERT INTO plan_members (plan_id, user_id, role)
+SELECT p.id, p.creator_id, 'creator'
+FROM plans p
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM plan_members pm
+    WHERE pm.plan_id = p.id
+      AND pm.user_id = p.creator_id
+)
+ON CONFLICT (plan_id, user_id) DO NOTHING;
+
+-- 4. PLAN INVITE HISTORY
+-- Only successful invite-link joins are recorded.
+-- Rows survive removal from plan_members.
+CREATE TABLE IF NOT EXISTS plan_invite_history (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    plan_id UUID REFERENCES plans(id) ON DELETE SET NULL,
+    invited_by UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_plan_invite_history
+        UNIQUE (plan_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_plan_invite_history_invited_by
+    ON plan_invite_history(invited_by);
+
+CREATE INDEX IF NOT EXISTS idx_plan_invite_history_user
+    ON plan_invite_history(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_plan_invite_history_inviter
+    ON plan_invite_history(invited_by, joined_at DESC);
+
+-- 5. PLAN INVITES
 CREATE TABLE IF NOT EXISTS plan_invites (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     plan_id UUID NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
@@ -92,9 +107,10 @@ CREATE TABLE IF NOT EXISTS plan_invites (
     CHECK (max_uses IS NULL OR use_count <= max_uses)
 );
 
-CREATE INDEX IF NOT EXISTS idx_plan_invites_plan_id ON plan_invites(plan_id);
+CREATE INDEX IF NOT EXISTS idx_plan_invites_plan_id
+    ON plan_invites(plan_id);
 
--- 5. AVAILABILITY
+-- 6. AVAILABILITY
 CREATE TABLE IF NOT EXISTS availability (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     plan_id UUID NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
@@ -107,10 +123,13 @@ CREATE TABLE IF NOT EXISTS availability (
     UNIQUE (plan_id, user_id, start_time, end_time)
 );
 
-CREATE INDEX IF NOT EXISTS idx_availability_plan_id ON availability(plan_id);
-CREATE INDEX IF NOT EXISTS idx_availability_user_id ON availability(user_id);
+CREATE INDEX IF NOT EXISTS idx_availability_plan_id
+    ON availability(plan_id);
 
--- 6. POLLS
+CREATE INDEX IF NOT EXISTS idx_availability_user_id
+    ON availability(user_id);
+
+-- 7. POLLS
 CREATE TABLE IF NOT EXISTS polls (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     plan_id UUID NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
@@ -125,9 +144,10 @@ CREATE TABLE IF NOT EXISTS polls (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_polls_plan_id ON polls(plan_id);
+CREATE INDEX IF NOT EXISTS idx_polls_plan_id
+    ON polls(plan_id);
 
--- 7. POLL OPTIONS
+-- 8. POLL OPTIONS
 CREATE TABLE IF NOT EXISTS poll_options (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     poll_id UUID NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
@@ -136,9 +156,10 @@ CREATE TABLE IF NOT EXISTS poll_options (
     UNIQUE (poll_id, option_text)
 );
 
-CREATE INDEX IF NOT EXISTS idx_poll_options_poll_id ON poll_options(poll_id);
+CREATE INDEX IF NOT EXISTS idx_poll_options_poll_id
+    ON poll_options(poll_id);
 
--- 8. POLL VOTES
+-- 9. POLL VOTES
 CREATE TABLE IF NOT EXISTS votes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     poll_id UUID NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
@@ -148,11 +169,14 @@ CREATE TABLE IF NOT EXISTS votes (
     UNIQUE (poll_id, option_id, user_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_votes_poll_id ON votes(poll_id);
-CREATE INDEX IF NOT EXISTS idx_votes_user_id ON votes(user_id);
+CREATE INDEX IF NOT EXISTS idx_votes_poll_id
+    ON votes(poll_id);
 
--- 9. PLAN BUDGETS
--- Retained for compatibility with the existing schema.
+CREATE INDEX IF NOT EXISTS idx_votes_user_id
+    ON votes(user_id);
+
+-- 10. PLAN BUDGETS
+-- Retained for compatibility.
 -- No budget feature/API/UI is being added.
 CREATE TABLE IF NOT EXISTS plan_budgets (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -165,9 +189,10 @@ CREATE TABLE IF NOT EXISTS plan_budgets (
     UNIQUE (plan_id, user_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_plan_budgets_plan_id ON plan_budgets(plan_id);
+CREATE INDEX IF NOT EXISTS idx_plan_budgets_plan_id
+    ON plan_budgets(plan_id);
 
--- 10. NOTIFICATIONS
+-- 11. NOTIFICATIONS
 CREATE TABLE IF NOT EXISTS notifications (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -181,60 +206,70 @@ CREATE TABLE IF NOT EXISTS notifications (
 
 CREATE INDEX IF NOT EXISTS idx_notifications_user_created
     ON notifications(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_notifications_unread
-    ON notifications(user_id) WHERE is_read = FALSE;
 
--- 11. POLL INTEGRITY
+CREATE INDEX IF NOT EXISTS idx_notifications_unread
+    ON notifications(user_id)
+    WHERE is_read = FALSE;
+
+-- 12. POLL INTEGRITY
 DO $$
 BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
+        SELECT 1
+        FROM pg_constraint
         WHERE conname = 'poll_options_id_poll_id_key'
           AND conrelid = 'poll_options'::regclass
     ) THEN
         ALTER TABLE poll_options
-            ADD CONSTRAINT poll_options_id_poll_id_key UNIQUE (id, poll_id);
+            ADD CONSTRAINT poll_options_id_poll_id_key
+            UNIQUE (id, poll_id);
     END IF;
 
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
+        SELECT 1
+        FROM pg_constraint
         WHERE conname = 'votes_option_poll_fkey'
           AND conrelid = 'votes'::regclass
     ) THEN
         ALTER TABLE votes
             ADD CONSTRAINT votes_option_poll_fkey
             FOREIGN KEY (option_id, poll_id)
-            REFERENCES poll_options(id, poll_id) ON DELETE CASCADE;
+            REFERENCES poll_options(id, poll_id)
+            ON DELETE CASCADE;
     END IF;
 END $$;
 
--- 12. MEMBERSHIP INTEGRITY
+-- 13. MEMBERSHIP INTEGRITY
 DO $$
 BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
+        SELECT 1
+        FROM pg_constraint
         WHERE conname = 'availability_member_fkey'
           AND conrelid = 'availability'::regclass
     ) THEN
         ALTER TABLE availability
             ADD CONSTRAINT availability_member_fkey
             FOREIGN KEY (plan_id, user_id)
-            REFERENCES plan_members(plan_id, user_id) ON DELETE CASCADE;
+            REFERENCES plan_members(plan_id, user_id)
+            ON DELETE CASCADE;
     END IF;
 
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
+        SELECT 1
+        FROM pg_constraint
         WHERE conname = 'plan_budgets_member_fkey'
           AND conrelid = 'plan_budgets'::regclass
     ) THEN
         ALTER TABLE plan_budgets
             ADD CONSTRAINT plan_budgets_member_fkey
             FOREIGN KEY (plan_id, user_id)
-            REFERENCES plan_members(plan_id, user_id) ON DELETE CASCADE;
+            REFERENCES plan_members(plan_id, user_id)
+            ON DELETE CASCADE;
     END IF;
 END $$;
 
--- 13. TIME POLL OPTION SUPPORT
+-- 14. TIME POLL OPTION SUPPORT
 ALTER TABLE poll_options
     ADD COLUMN IF NOT EXISTS proposed_by UUID
     REFERENCES users(id) ON DELETE CASCADE;
@@ -249,7 +284,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_poll_options_unique_proposed_time
 CREATE INDEX IF NOT EXISTS idx_poll_options_proposed_by
     ON poll_options(poll_id, proposed_by);
 
--- 14. PASSWORD RESETS
+-- 15. PASSWORD RESETS
 CREATE TABLE IF NOT EXISTS password_resets (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -266,23 +301,6 @@ CREATE TABLE IF NOT EXISTS password_resets (
 CREATE INDEX IF NOT EXISTS idx_password_resets_user_id
     ON password_resets(user_id);
 
--- 15. INVITE HISTORY
--- Only successful invite-link joins are recorded by the backend.
--- Rows survive removal from plan_members.
-CREATE TABLE IF NOT EXISTS plan_invite_history (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    plan_id UUID REFERENCES plans(id) ON DELETE SET NULL,
-    invited_by UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (plan_id, user_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_plan_invite_history_inviter
-    ON plan_invite_history(invited_by, joined_at DESC);
-CREATE INDEX IF NOT EXISTS idx_plan_invite_history_user
-    ON plan_invite_history(user_id);
-
 -- 16. PLACE SUGGESTIONS
 CREATE TABLE IF NOT EXISTS place_suggestions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -295,67 +313,26 @@ CREATE TABLE IF NOT EXISTS place_suggestions (
     longitude DOUBLE PRECISION,
     google_maps_url TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (plan_id, google_place_id),
-    UNIQUE (id, plan_id)
+
+    CONSTRAINT place_suggestions_plan_google_place_unique
+        UNIQUE (plan_id, google_place_id),
+
+    CONSTRAINT place_suggestions_id_plan_unique
+        UNIQUE (id, plan_id)
 );
-CREATE TABLE IF NOT EXISTS plan_selected_places (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
-    plan_id UUID NOT NULL
-        REFERENCES plans(id) ON DELETE CASCADE,
-
-    suggestion_id UUID NOT NULL,
-
-    selected_by UUID NOT NULL
-        REFERENCES users(id) ON DELETE CASCADE,
-
-    selected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-
-    CONSTRAINT unique_selected_place_per_plan
-        UNIQUE (plan_id, suggestion_id),
-
-    CONSTRAINT fk_selected_place_suggestion
-        FOREIGN KEY (suggestion_id, plan_id)
-        REFERENCES place_suggestions(id, plan_id)
-        ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_plan_selected_places_plan
-ON plan_selected_places(plan_id);
 
 CREATE INDEX IF NOT EXISTS idx_place_suggestions_plan
     ON place_suggestions(plan_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_place_suggestions_user
     ON place_suggestions(plan_id, suggested_by);
 
--- 17. PLACE VOTES
--- One active vote per user per plan.
-CREATE TABLE IF NOT EXISTS place_votes (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    plan_id UUID NOT NULL,
-    suggestion_id UUID NOT NULL,
-    user_id UUID NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-
-    CONSTRAINT place_votes_one_per_member UNIQUE (plan_id, user_id),
-
-    CONSTRAINT place_votes_suggestion_plan_fkey
-        FOREIGN KEY (suggestion_id, plan_id)
-        REFERENCES place_suggestions(id, plan_id) ON DELETE CASCADE,
-
-    CONSTRAINT place_votes_member_fkey
-        FOREIGN KEY (plan_id, user_id)
-        REFERENCES plan_members(plan_id, user_id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_place_votes_suggestion
-    ON place_votes(suggestion_id);
-
--- 18. MULTIPLE SELECTED PLACES
+-- 17. SELECTED PLACES
+-- Multiple places can be selected for a plan.
 -- Selecting/unselecting does not change plans.status.
 CREATE TABLE IF NOT EXISTS plan_selected_places (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    plan_id UUID NOT NULL,
+    plan_id UUID NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
     suggestion_id UUID NOT NULL,
     selected_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     selected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -365,13 +342,84 @@ CREATE TABLE IF NOT EXISTS plan_selected_places (
 
     CONSTRAINT plan_selected_places_suggestion_fkey
         FOREIGN KEY (suggestion_id, plan_id)
-        REFERENCES place_suggestions(id, plan_id) ON DELETE CASCADE
+        REFERENCES place_suggestions(id, plan_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_plan_selected_places_plan
     ON plan_selected_places(plan_id, selected_at DESC);
 
--- 19. MIGRATE A LEGACY SINGLE SELECTION, IF PRESENT.
+-- 18. PLACE VOTES
+-- Each member can vote on multiple suggestions.
+-- Each member can vote only once per suggestion.
+CREATE TABLE IF NOT EXISTS place_votes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    plan_id UUID NOT NULL,
+    suggestion_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT place_votes_plan_suggestion_user_unique
+        UNIQUE (plan_id, suggestion_id, user_id),
+
+    CONSTRAINT place_votes_suggestion_plan_fkey
+        FOREIGN KEY (suggestion_id, plan_id)
+        REFERENCES place_suggestions(id, plan_id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT place_votes_member_fkey
+        FOREIGN KEY (plan_id, user_id)
+        REFERENCES plan_members(plan_id, user_id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_place_votes_suggestion
+    ON place_votes(suggestion_id);
+
+CREATE INDEX IF NOT EXISTS idx_place_votes_plan
+    ON place_votes(plan_id);
+
+CREATE INDEX IF NOT EXISTS idx_place_votes_user
+    ON place_votes(plan_id, user_id);
+
+-- 19. PLACE VOTE MIGRATION
+-- Remove the old one-vote-per-plan constraint from existing databases.
+-- Ensure the new one-vote-per-suggestion constraint exists.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'place_votes_one_per_member'
+          AND conrelid = 'place_votes'::regclass
+    ) THEN
+        ALTER TABLE place_votes
+            DROP CONSTRAINT place_votes_one_per_member;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'unique_plan_member_vote'
+          AND conrelid = 'place_votes'::regclass
+    ) THEN
+        ALTER TABLE place_votes
+            DROP CONSTRAINT unique_plan_member_vote;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'place_votes_plan_suggestion_user_unique'
+          AND conrelid = 'place_votes'::regclass
+    ) THEN
+        ALTER TABLE place_votes
+            ADD CONSTRAINT place_votes_plan_suggestion_user_unique
+            UNIQUE (plan_id, suggestion_id, user_id);
+    END IF;
+END $$;
+
+-- 20. MIGRATE A LEGACY SINGLE SELECTION, IF PRESENT.
 -- Do not drop the old selected_place_id column.
 DO $$
 BEGIN

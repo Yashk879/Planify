@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
+import { getSocket } from "../socket/socket";
+
 import { getPlanById } from "../services/planService";
 
 import {
@@ -20,7 +22,6 @@ import {
     addPlaceSuggestion,
     deletePlaceSuggestion,
     voteForPlace,
-    removePlaceVote,
     addSelectedPlace,
     removeSelectedPlace,
 } from "../services/placeService";
@@ -166,11 +167,62 @@ const PlanDetails = () => {
         }
     }, [planId]);
 
+    // Initial plan data loading.
     useEffect(() => {
         fetchPlan();
         fetchMembers();
         fetchSuggestions();
     }, [fetchPlan, fetchMembers, fetchSuggestions]);
+
+    // Socket.IO: join the plan room and listen for live voting updates.
+    useEffect(() => {
+        if (!user?.id || !planId) return;
+
+        const socket = getSocket();
+
+        // Join the plan room after connecting.
+        const joinPlanRoom = () => {
+            socket.emit("join-plan", planId, (response) => {
+                if (!response?.success) {
+                    console.error(
+                        "Unable to join plan room:",
+                        response?.message
+                    );
+                }
+            });
+        };
+
+        // Refresh suggestions when a member votes.
+        const handlePlaceVoteUpdated = () => {
+            fetchSuggestions();
+        };
+
+        socket.on("connect", joinPlanRoom);
+
+        socket.on(
+            "place-vote-updated",
+            handlePlaceVoteUpdated
+        );
+
+        // The socket might already be connected.
+        if (socket.connected) {
+            joinPlanRoom();
+        }
+
+        // Cleanup when leaving the page or changing plans.
+        return () => {
+            socket.off("connect", joinPlanRoom);
+
+            socket.off(
+                "place-vote-updated",
+                handlePlaceVoteUpdated
+            );
+
+            if (socket.connected) {
+                socket.emit("leave-plan", planId);
+            }
+        };
+    }, [planId, user?.id, fetchSuggestions]);
 
     // Create an invitation link.
     const handleCreateInvite = async () => {
@@ -362,26 +414,25 @@ const PlanDetails = () => {
         }
     };
 
-    // Vote or remove the current user's vote.
+    // Record a vote. A member cannot remove an existing vote.
     const handleVote = async (suggestion) => {
+        if (suggestion.has_voted || isPlanLocked) return;
+
         try {
             setVotingLoading(true);
             setSuggestionsError("");
             setPlaceSuccess("");
 
-            if (suggestion.has_voted) {
-                await removePlaceVote(planId);
-                setPlaceSuccess("Your vote has been removed.");
-            } else {
-                await voteForPlace(planId, suggestion.id);
-                setPlaceSuccess("Your vote has been recorded.");
-            }
+            const response = await voteForPlace(planId, suggestion.id);
 
-            await fetchSuggestions();
+            if (response.success) {
+                setPlaceSuccess("Your vote has been recorded.");
+                await fetchSuggestions();
+            }
         } catch (err) {
             setSuggestionsError(
                 err.response?.data?.message ||
-                "Unable to update your vote."
+                "Unable to record your vote."
             );
         } finally {
             setVotingLoading(false);
@@ -402,11 +453,13 @@ const PlanDetails = () => {
 
             if (isAlreadySelected) {
                 await removeSelectedPlace(planId, suggestion.id);
+
                 setPlaceSuccess(
                     `${suggestion.name} removed from Selected Places.`
                 );
             } else {
                 await addSelectedPlace(planId, suggestion.id);
+
                 setPlaceSuccess(
                     `${suggestion.name} added to Selected Places.`
                 );
@@ -426,12 +479,6 @@ const PlanDetails = () => {
     const mySuggestionCount = suggestions.filter(
         (suggestion) => suggestion.suggested_by === user?.id
     ).length;
-
-    const totalVotes = suggestions.reduce(
-        (total, suggestion) =>
-            total + Number(suggestion.vote_count || 0),
-        0
-    );
 
     const hasReachedSuggestionLimit =
         mySuggestionCount >= maxSuggestionsPerMember;
@@ -717,10 +764,7 @@ const PlanDetails = () => {
                         </div>
 
                         <span className="members-count">
-                            {selectedPlaces.length}{" "}
-                            {selectedPlaces.length === 1
-                                ? "Selected"
-                                : "Selected"}
+                            {selectedPlaces.length} Selected
                         </span>
                     </div>
 
@@ -855,8 +899,7 @@ const PlanDetails = () => {
                                                 handleAddSuggestion(place)
                                             }
                                             disabled={
-                                                addingPlaceId ===
-                                                    place.placeId ||
+                                                addingPlaceId === place.placeId ||
                                                 hasReachedSuggestionLimit
                                             }
                                         >
@@ -937,10 +980,12 @@ const PlanDetails = () => {
                                 suggestion.vote_count || 0
                             );
 
+                            const totalMembers = members.length;
+
                             const votePercentage =
-                                totalVotes > 0
+                                totalMembers > 0
                                     ? Math.round(
-                                        (voteCount / totalVotes) * 100
+                                        (voteCount / totalMembers) * 100
                                     )
                                     : 0;
 
@@ -985,10 +1030,11 @@ const PlanDetails = () => {
 
                                             <div className="place-voting-info">
                                                 <span>
-                                                    {voteCount}{" "}
-                                                    {voteCount === 1
-                                                        ? "vote"
-                                                        : "votes"}
+                                                    {voteCount} of {totalMembers}{" "}
+                                                    {totalMembers === 1
+                                                        ? "member"
+                                                        : "members"}{" "}
+                                                    voted
                                                 </span>
 
                                                 <strong>
@@ -1027,10 +1073,13 @@ const PlanDetails = () => {
                                                 onClick={() =>
                                                     handleVote(suggestion)
                                                 }
-                                                disabled={votingLoading}
+                                                disabled={
+                                                    votingLoading ||
+                                                    suggestion.has_voted
+                                                }
                                             >
                                                 {suggestion.has_voted
-                                                    ? "Remove Vote"
+                                                    ? "✓ Voted"
                                                     : "Vote"}
                                             </button>
                                         )}

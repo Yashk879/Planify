@@ -1,4 +1,3 @@
-
 const express = require("express");
 
 const {
@@ -10,7 +9,6 @@ const {
     addPlaceSuggestion,
     deletePlaceSuggestion,
     voteForPlace,
-    removePlaceVote,
     addSelectedPlace,
     removeSelectedPlace
 } = require("../controllers/placeSuggestionController");
@@ -33,11 +31,8 @@ router.post("/:planId/suggestions", addPlaceSuggestion);
 // Delete a suggestion
 router.delete("/:planId/suggestions/:suggestionId", deletePlaceSuggestion);
 
-// Vote for a suggestion or change the current vote
+// Vote for a suggestion
 router.post("/:planId/vote", voteForPlace);
-
-// Remove the current user's vote
-router.delete("/:planId/vote", removePlaceVote);
 
 // Add a suggestion to Selected Places (creator only)
 router.post("/:planId/selected-places", addSelectedPlace);

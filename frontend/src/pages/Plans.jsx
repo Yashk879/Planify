@@ -1,7 +1,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getMyPlans } from "../services/planService";
+import {
+    getMyPlans,
+    deletePlan
+} from "../services/planService";
 
 const formatDate = (date) => {
     if (!date) return "Date not decided";
@@ -21,33 +24,59 @@ const formatCategory = (category) => {
     return category.charAt(0).toUpperCase() + category.slice(1);
 };
 
-const PlanCard = ({ plan }) => {
+const PlanCard = ({
+    plan,
+    onDelete,
+    deletingPlanId
+}) => {
+    const isCreator = plan.member_role === "creator";
+    const isDeleting = deletingPlanId === plan.id;
+
     return (
-        <Link to={`/plans/${plan.id}`} className="plan-card">
-            <div className="plan-card-header">
-                <span className="plan-category">
-                    {formatCategory(plan.category)}
-                </span>
+        <div className="plan-card">
+            <Link
+                to={`/plans/${plan.id}`}
+                className="plan-card-link"
+            >
+                <div className="plan-card-header">
+                    <span className="plan-category">
+                        {formatCategory(plan.category)}
+                    </span>
 
-                <span className={`plan-status ${plan.status}`}>
-                    {plan.status}
-                </span>
-            </div>
+                    <span className={`plan-status ${plan.status}`}>
+                        {plan.status}
+                    </span>
+                </div>
 
-            <h3>{plan.title}</h3>
+                <h3>{plan.title}</h3>
 
-            <p className="plan-description">
-                {plan.description || "No description added."}
-            </p>
+                <p className="plan-description">
+                    {plan.description || "No description added."}
+                </p>
 
-            <div className="plan-card-footer">
-                <span>{formatDate(plan.scheduled_at)}</span>
-                <span>
-                    {plan.member_count}{" "}
-                    {plan.member_count === 1 ? "member" : "members"}
-                </span>
-            </div>
-        </Link>
+                <div className="plan-card-footer">
+                    <span>{formatDate(plan.scheduled_at)}</span>
+
+                    <span>
+                        {plan.member_count}{" "}
+                        {plan.member_count === 1 ? "member" : "members"}
+                    </span>
+                </div>
+            </Link>
+
+            {isCreator && (
+                <div className="plan-card-actions">
+                    <button
+                        type="button"
+                        className="btn btn-danger"
+                        onClick={() => onDelete(plan)}
+                        disabled={isDeleting}
+                    >
+                        {isDeleting ? "Deleting..." : "Delete Plan"}
+                    </button>
+                </div>
+            )}
+        </div>
     );
 };
 
@@ -60,6 +89,8 @@ const Plans = () => {
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    const [deleteError, setDeleteError] = useState("");
+    const [deletingPlanId, setDeletingPlanId] = useState(null);
 
     const fetchPlans = useCallback(async () => {
         try {
@@ -87,6 +118,54 @@ const Plans = () => {
         fetchPlans();
     }, [fetchPlans]);
 
+    const handleDeletePlan = async (plan) => {
+        const confirmed = window.confirm(
+            `Are you sure you want to delete "${plan.title}"?\n\nThis action cannot be undone.`
+        );
+
+        if (!confirmed) return;
+
+        try {
+            setDeletingPlanId(plan.id);
+            setDeleteError("");
+
+            await deletePlan(plan.id);
+
+            // Remove the deleted plan from every section
+            setPlans((previousPlans) => ({
+                upcomingPlans: previousPlans.upcomingPlans.filter(
+                    (item) => item.id !== plan.id
+                ),
+                pastPlans: previousPlans.pastPlans.filter(
+                    (item) => item.id !== plan.id
+                ),
+                unscheduledPlans: previousPlans.unscheduledPlans.filter(
+                    (item) => item.id !== plan.id
+                ),
+            }));
+        } catch (err) {
+            setDeleteError(
+                err.response?.data?.message ||
+                "Unable to delete this plan. Please try again."
+            );
+        } finally {
+            setDeletingPlanId(null);
+        }
+    };
+
+    const renderPlanCards = (planList) => (
+        <div className="plans-grid">
+            {planList.map((plan) => (
+                <PlanCard
+                    key={plan.id}
+                    plan={plan}
+                    onDelete={handleDeletePlan}
+                    deletingPlanId={deletingPlanId}
+                />
+            ))}
+        </div>
+    );
+
     return (
         <div className="plans-page">
             <div className="page-heading">
@@ -100,6 +179,12 @@ const Plans = () => {
                 </Link>
             </div>
 
+            {deleteError && (
+                <div className="error-message">
+                    {deleteError}
+                </div>
+            )}
+
             {loading ? (
                 <div className="empty-plans">
                     <h3>Loading your plans...</h3>
@@ -109,6 +194,7 @@ const Plans = () => {
                 <div className="empty-plans">
                     <h3>Something went wrong</h3>
                     <p>{error}</p>
+
                     <button
                         type="button"
                         className="btn btn-primary"
@@ -128,11 +214,7 @@ const Plans = () => {
                         </div>
 
                         {plans.upcomingPlans.length > 0 ? (
-                            <div className="plans-grid">
-                                {plans.upcomingPlans.map((plan) => (
-                                    <PlanCard key={plan.id} plan={plan} />
-                                ))}
-                            </div>
+                            renderPlanCards(plans.upcomingPlans)
                         ) : (
                             <div className="empty-plans">
                                 <div className="empty-icon">▦</div>
@@ -141,6 +223,7 @@ const Plans = () => {
                                     Create a plan and invite your friends to
                                     start organizing something together.
                                 </p>
+
                                 <Link
                                     to="/plans/create"
                                     className="btn btn-primary"
@@ -162,11 +245,7 @@ const Plans = () => {
                                 </div>
                             </div>
 
-                            <div className="plans-grid">
-                                {plans.unscheduledPlans.map((plan) => (
-                                    <PlanCard key={plan.id} plan={plan} />
-                                ))}
-                            </div>
+                            {renderPlanCards(plans.unscheduledPlans)}
                         </section>
                     )}
 
@@ -181,11 +260,7 @@ const Plans = () => {
                         </div>
 
                         {plans.pastPlans.length > 0 ? (
-                            <div className="plans-grid">
-                                {plans.pastPlans.map((plan) => (
-                                    <PlanCard key={plan.id} plan={plan} />
-                                ))}
-                            </div>
+                            renderPlanCards(plans.pastPlans)
                         ) : (
                             <div className="empty-plans past-empty">
                                 <h3>No past plans</h3>
