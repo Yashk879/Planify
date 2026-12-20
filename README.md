@@ -6,8 +6,6 @@ Planify is a collaborative group-planning web application that brings the key pa
 
 Built with **React, Vite, Node.js, Express, PostgreSQL, and Socket.IO**.
 
-> Planify is an evolving project. This README documents the product and architecture based on the current project design. As the implementation changes, keep the diagrams and setup instructions aligned with the source code and database schema.
-
 ---
 
 ## Contents
