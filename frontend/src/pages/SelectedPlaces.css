@@ -1,0 +1,128 @@
+.selected-places-section {
+    margin: 24px 0;
+    padding: 22px;
+    border: 1px solid var(--border-color, #e5e7eb);
+    border-radius: 16px;
+    background: var(--card-background, #fff);
+}
+
+.selected-places-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+}
+
+.selected-places-heading h3 {
+    margin: 0 0 6px;
+    color: var(--text-primary, #172033);
+    font-size: 19px;
+}
+
+.selected-places-heading p {
+    margin: 0;
+    color: var(--text-secondary, #697386);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.selected-places-count {
+    flex-shrink: 0;
+    padding: 6px 10px;
+    border-radius: 20px;
+    background: #eef0ff;
+    color: #4f46e5;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+.selected-places-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 13px;
+}
+
+.selected-place-card {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    padding: 15px;
+    border: 1px solid var(--border-color, #e5e7eb);
+    border-radius: 12px;
+    background: var(--card-background, #fff);
+}
+
+.selected-place-card-content {
+    min-width: 0;
+}
+
+.selected-place-card h4 {
+    margin: 0 0 6px;
+    color: var(--text-primary, #172033);
+    font-size: 14px;
+}
+
+.selected-place-card p {
+    margin: 0 0 9px;
+    color: var(--text-secondary, #697386);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.selected-place-card a {
+    color: var(--primary-color, #6366f1);
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.selected-place-card a:hover {
+    text-decoration: underline;
+}
+
+.selected-place-remove {
+    flex-shrink: 0;
+    padding: 7px 10px;
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+    background: #fff;
+    color: #b91c1c;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.selected-place-remove:hover:not(:disabled) {
+    background: #fff1f2;
+}
+
+.selected-place-remove:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.selected-places-empty {
+    padding: 20px;
+    border: 1px dashed var(--border-color, #d1d5db);
+    border-radius: 12px;
+    color: var(--text-secondary, #697386);
+    font-size: 13px;
+    text-align: center;
+}
+
+.place-select-button {
+    min-width: 112px;
+}
+
+@media (max-width: 650px) {
+    .selected-places-list {
+        grid-template-columns: 1fr;
+    }
+
+    .selected-places-heading {
+        flex-direction: column;
+    }
+}

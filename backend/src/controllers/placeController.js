@@ -1,3 +1,201 @@
+
+const MOCK_PLACES = [
+    {
+        placeId: "mock_place_001",
+        name: "The Reader's Cafe",
+        address: "Indirapuram, Ghaziabad, Uttar Pradesh, India",
+        location: {
+            latitude: 28.6358,
+            longitude: 77.3705
+        },
+        types: ["cafe", "restaurant", "food"],
+        googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=The+Readers+Cafe+Ghaziabad"
+    },
+    {
+        placeId: "mock_place_002",
+        name: "Shipra Mall",
+        address: "Indirapuram, Ghaziabad, Uttar Pradesh, India",
+        location: {
+            latitude: 28.6353,
+            longitude: 77.3691
+        },
+        types: ["shopping_mall", "shopping", "entertainment"],
+        googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Shipra+Mall+Ghaziabad"
+    },
+    {
+        placeId: "mock_place_003",
+        name: "Worlds of Wonder",
+        address: "Sector 38A, Noida, Uttar Pradesh, India",
+        location: {
+            latitude: 28.5672,
+            longitude: 77.3245
+        },
+        types: ["amusement_park", "tourist_attraction", "entertainment"],
+        googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Worlds+of+Wonder+Noida"
+    },
+    {
+        placeId: "mock_place_004",
+        name: "ISKATE",
+        address: "Ambience Mall, Gurugram, Haryana, India",
+        location: {
+            latitude: 28.5035,
+            longitude: 77.0971
+        },
+        types: ["ice_skating_rink", "sports", "entertainment"],
+        googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=ISKATE+Gurugram"
+    },
+    {
+        placeId: "mock_place_005",
+        name: "Drizzling Land",
+        address: "Delhi-Meerut Expressway, Ghaziabad, Uttar Pradesh, India",
+        location: {
+            latitude: 28.6985,
+            longitude: 77.4545
+        },
+        types: ["amusement_park", "water_park", "entertainment"],
+        googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Drizzling+Land+Ghaziabad"
+    },
+    {
+        placeId: "mock_place_006",
+        name: "Pacific Mall",
+        address: "Kaushambi, Ghaziabad, Uttar Pradesh, India",
+        location: {
+            latitude: 28.6458,
+            longitude: 77.3248
+        },
+        types: ["shopping_mall", "shopping", "entertainment"],
+        googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Pacific+Mall+Ghaziabad"
+    },
+    {
+        placeId: "mock_place_007",
+        name: "Bikanervala",
+        address: "Indirapuram, Ghaziabad, Uttar Pradesh, India",
+        location: {
+            latitude: 28.6415,
+            longitude: 77.3700
+        },
+        types: ["restaurant", "indian_restaurant", "food"],
+        googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Bikanervala+Indirapuram"
+    },
+    {
+        placeId: "mock_place_008",
+        name: "City Forest",
+        address: "Raj Nagar Extension, Ghaziabad, Uttar Pradesh, India",
+        location: {
+            latitude: 28.6945,
+            longitude: 77.4140
+        },
+        types: ["park", "tourist_attraction", "outdoor"],
+        googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=City+Forest+Ghaziabad"
+    }
+];
+
+// Search mock places during local development
+const searchMockPlaces = (query) => {
+    const normalizedQuery = query.toLowerCase().trim();
+
+    const words = normalizedQuery
+        .split(/[\s,]+/)
+        .filter(word => word.length > 2);
+
+    const stopWords = [
+        "the",
+        "for",
+        "and",
+        "near",
+        "in",
+        "at",
+        "around",
+        "best",
+        "places",
+        "place"
+    ];
+
+    const searchWords = words.filter(
+        word => !stopWords.includes(word)
+    );
+
+    const categoryKeywords = {
+        restaurant: [
+            "restaurant",
+            "restaurants",
+            "food",
+            "dinner",
+            "lunch",
+            "eat",
+            "eating"
+        ],
+        cafe: [
+            "cafe",
+            "cafes",
+            "coffee",
+            "coffeehouse"
+        ],
+        shopping_mall: [
+            "mall",
+            "malls",
+            "shopping",
+            "shop"
+        ],
+        amusement_park: [
+            "amusement",
+            "adventure",
+            "rides",
+            "waterpark",
+            "water",
+            "park"
+        ],
+        sports: [
+            "sports",
+            "skating",
+            "ice",
+            "activity",
+            "activities"
+        ],
+        park: [
+            "park",
+            "parks",
+            "garden",
+            "nature"
+        ]
+    };
+
+    const matchingCategories = Object.entries(categoryKeywords)
+        .filter(([, keywords]) =>
+            keywords.some(keyword =>
+                searchWords.includes(keyword)
+            )
+        )
+        .map(([category]) => category);
+
+    const results = MOCK_PLACES.filter(place => {
+        const searchableText = [
+            place.name,
+            place.address,
+            ...place.types
+        ].join(" ").toLowerCase();
+
+        const matchesText = searchWords.some(word =>
+            searchableText.includes(word)
+        );
+
+        const matchesCategory = matchingCategories.some(category =>
+            place.types.includes(category)
+        );
+
+        // If a category is present, prioritize category matches.
+        if (matchingCategories.length > 0) {
+            return matchesCategory || matchesText;
+        }
+
+        return matchesText;
+    });
+
+    // Return useful suggestions even when no exact match exists.
+    return (results.length > 0 ? results : MOCK_PLACES)
+        .slice(0, 10);
+};
+
 const searchPlaces = async (req, res) => {
     try {
         const { query, lat, lng, radius } = req.query;
@@ -16,6 +214,22 @@ const searchPlaces = async (req, res) => {
 
         const apiKey = process.env.GOOGLE_PLACES_API_KEY;
 
+        // Use mock places only in development when no API key exists.
+        if (
+            process.env.NODE_ENV === "development" &&
+            (!apiKey || apiKey === "your_google_places_api_key")
+        ) {
+            const places = searchMockPlaces(query);
+
+            return res.status(200).json({
+                success: true,
+                count: places.length,
+                places,
+                isMockData: true
+            });
+        }
+
+        // Do not silently use mock data in production.
         if (!apiKey || apiKey === "your_google_places_api_key") {
             return res.status(503).json({
                 success: false,
@@ -156,13 +370,17 @@ const searchPlaces = async (req, res) => {
         return res.status(200).json({
             success: true,
             count: places.length,
-            places
+            places,
+            isMockData: false
         });
     }
     catch (err) {
         console.error("Search Places Error:", err);
 
-        if (err.name === "TimeoutError" || err.name === "AbortError") {
+        if (
+            err.name === "TimeoutError" ||
+            err.name === "AbortError"
+        ) {
             return res.status(504).json({
                 success: false,
                 message: "Google Places request timed out. Please try again."

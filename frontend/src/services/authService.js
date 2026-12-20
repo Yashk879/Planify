@@ -24,3 +24,32 @@ export const getCurrentUser = async () => {
     const response = await api.get("/auth/me");
     return response.data;
 };
+
+// Request password reset OTP
+export const requestPasswordReset = async (email) => {
+    const response = await api.post("/auth/forgot-password", {
+        email
+    });
+
+    return response.data;
+};
+
+// Verify password reset OTP
+export const verifyResetOTP = async (email, otp) => {
+    const response = await api.post("/auth/verify-reset-otp", {
+        email,
+        otp
+    });
+
+    return response.data;
+};
+
+// Reset password using the reset token
+export const resetPassword = async (resetToken, newPassword) => {
+    const response = await api.post("/auth/reset-password", {
+        resetToken,
+        password: newPassword
+    });
+
+    return response.data;
+};

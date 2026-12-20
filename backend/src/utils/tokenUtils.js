@@ -8,9 +8,12 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) {
     );
 }
 
-const generateToken = (userId) => {
+const generateToken = (userId, tokenVersion = 0) => {
     return jwt.sign(
-        { userId },
+        {
+            userId,
+            tokenVersion: Number(tokenVersion)
+        },
         JWT_SECRET,
         { expiresIn: "7d" }
     );

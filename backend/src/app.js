@@ -6,14 +6,17 @@ const pool = require("./db/pool");
 
 const authRoutes = require("./routes/authRoutes");
 const userRoutes = require("./routes/userRoutes");
-const planRoutes = require("./routes/planRoutes");
 const inviteRoutes = require("./routes/inviteRoutes");
+const planRoutes = require("./routes/planRoutes");
 const availabilityRoutes = require("./routes/availabilityRoutes");
 const pollRoutes = require("./routes/pollRoutes");
 const placeRoutes = require("./routes/placeRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 
 const app = express();
+
+// Trust the reverse proxy used by Render.
+app.set("trust proxy", 1);
 
 // CORS configuration
 const allowedOrigins = [
@@ -33,8 +36,8 @@ app.use(cookieParser());
 // API Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
-app.use("/api/plans", planRoutes);
 app.use("/api/plans", inviteRoutes);
+app.use("/api/plans", planRoutes);
 app.use("/api/plans", availabilityRoutes);
 app.use("/api/plans", pollRoutes);
 app.use("/api/places", placeRoutes);
@@ -54,8 +57,7 @@ app.get("/health", async (req, res) => {
             database_name: result.rows[0].database_name,
             timestamp: new Date()
         });
-    }
-    catch (err) {
+    } catch (err) {
         console.error("Health Check Error:", err);
 
         return res.status(500).json({

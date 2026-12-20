@@ -1,9 +1,11 @@
+
 import "./PlaceSuggestions.css";
+import "./SelectedPlaces.css";
+
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
-
 import { getPlanById } from "../services/planService";
 
 import {
@@ -19,7 +21,8 @@ import {
     deletePlaceSuggestion,
     voteForPlace,
     removePlaceVote,
-    finalizePlace,
+    addSelectedPlace,
+    removeSelectedPlace,
 } from "../services/placeService";
 
 const formatDate = (date) => {
@@ -60,29 +63,32 @@ const PlanDetails = () => {
 
     const [inviteLink, setInviteLink] = useState("");
 
-    // Place suggestion states
+    // Place search states
     const [searchQuery, setSearchQuery] = useState("");
     const [searchResults, setSearchResults] = useState([]);
     const [searchLoading, setSearchLoading] = useState(false);
     const [searchError, setSearchError] = useState("");
 
+    // Suggestions and selected places
     const [suggestions, setSuggestions] = useState([]);
+    const [selectedPlaces, setSelectedPlaces] = useState([]);
     const [suggestionsLoading, setSuggestionsLoading] = useState(true);
     const [suggestionsError, setSuggestionsError] = useState("");
 
     const [addingPlaceId, setAddingPlaceId] = useState(null);
     const [deletingSuggestionId, setDeletingSuggestionId] = useState(null);
     const [votingLoading, setVotingLoading] = useState(false);
-    const [finalizingLoading, setFinalizingLoading] = useState(false);
+    const [selectionLoadingId, setSelectionLoadingId] = useState(null);
 
     const [placeSuccess, setPlaceSuccess] = useState("");
     const [placeStatus, setPlaceStatus] = useState("planning");
-    const [selectedPlaceId, setSelectedPlaceId] = useState(null);
     const [maxSuggestionsPerMember, setMaxSuggestionsPerMember] =
         useState(5);
 
     const isCreator = plan?.member_role === "creator";
-    const isFinalized = placeStatus === "finalized";
+
+    // Suggestions and voting are locked when a plan is finalized or cancelled.
+    const isPlanLocked = placeStatus !== "planning";
 
     const fetchPlan = useCallback(async () => {
         try {
@@ -139,7 +145,7 @@ const PlanDetails = () => {
 
             if (response.success) {
                 setSuggestions(response.suggestions || []);
-                setSelectedPlaceId(response.selectedPlaceId || null);
+                setSelectedPlaces(response.selectedPlaces || []);
                 setPlaceStatus(response.planStatus || "planning");
 
                 setMaxSuggestionsPerMember(
@@ -166,6 +172,7 @@ const PlanDetails = () => {
         fetchSuggestions();
     }, [fetchPlan, fetchMembers, fetchSuggestions]);
 
+    // Create an invitation link.
     const handleCreateInvite = async () => {
         try {
             setInviteLoading(true);
@@ -196,6 +203,7 @@ const PlanDetails = () => {
         }
     };
 
+    // Copy the invitation link.
     const handleCopyInvite = async () => {
         try {
             await navigator.clipboard.writeText(inviteLink);
@@ -207,6 +215,7 @@ const PlanDetails = () => {
         }
     };
 
+    // Remove a member from this plan.
     const handleRemoveMember = async (member) => {
         const confirmed = window.confirm(
             `Are you sure you want to remove ${member.name} from this plan?`
@@ -236,6 +245,7 @@ const PlanDetails = () => {
             }));
 
             setSuccessMessage(`${member.name} was removed from the plan.`);
+
             await fetchSuggestions();
         } catch (err) {
             setMembersError(
@@ -247,7 +257,7 @@ const PlanDetails = () => {
         }
     };
 
-    // Search for places
+    // Search for places.
     const handleSearchPlaces = async (event) => {
         event.preventDefault();
 
@@ -287,7 +297,7 @@ const PlanDetails = () => {
         }
     };
 
-    // Add a place to the shared suggestions list
+    // Add a place to the shared suggestions list.
     const handleAddSuggestion = async (place) => {
         try {
             setAddingPlaceId(place.placeId);
@@ -325,7 +335,7 @@ const PlanDetails = () => {
         }
     };
 
-    // Delete a suggestion
+    // Delete a suggestion.
     const handleDeleteSuggestion = async (suggestion) => {
         const confirmed = window.confirm(
             `Remove ${suggestion.name} from the suggestions?`
@@ -352,7 +362,7 @@ const PlanDetails = () => {
         }
     };
 
-    // Vote or remove the current user's vote
+    // Vote or remove the current user's vote.
     const handleVote = async (suggestion) => {
         try {
             setVotingLoading(true);
@@ -378,52 +388,50 @@ const PlanDetails = () => {
         }
     };
 
-    // Finalize the selected destination
-    const handleFinalizePlace = async (suggestion) => {
-        const confirmed = window.confirm(
-            `Finalize ${suggestion.name} as the destination for this plan?`
+    // Select or unselect a suggestion.
+    // Selecting a place does not finalize or lock the plan.
+    const handleToggleSelectedPlace = async (suggestion) => {
+        const isAlreadySelected = selectedPlaces.some(
+            (place) => place.id === suggestion.id
         );
 
-        if (!confirmed) return;
-
         try {
-            setFinalizingLoading(true);
+            setSelectionLoadingId(suggestion.id);
             setSuggestionsError("");
             setPlaceSuccess("");
 
-            const response = await finalizePlace(
-                planId,
-                suggestion.id
-            );
-
-            if (response.success) {
+            if (isAlreadySelected) {
+                await removeSelectedPlace(planId, suggestion.id);
                 setPlaceSuccess(
-                    `${suggestion.name} has been selected as the destination.`
+                    `${suggestion.name} removed from Selected Places.`
                 );
-
-                await Promise.all([
-                    fetchSuggestions(),
-                    fetchPlan(),
-                ]);
+            } else {
+                await addSelectedPlace(planId, suggestion.id);
+                setPlaceSuccess(
+                    `${suggestion.name} added to Selected Places.`
+                );
             }
+
+            await fetchSuggestions();
         } catch (err) {
             setSuggestionsError(
                 err.response?.data?.message ||
-                "Unable to finalize this destination."
+                "Unable to update selected places."
             );
         } finally {
-            setFinalizingLoading(false);
+            setSelectionLoadingId(null);
         }
     };
 
     const mySuggestionCount = suggestions.filter(
         (suggestion) => suggestion.suggested_by === user?.id
     ).length;
+
     const totalVotes = suggestions.reduce(
-    (total, suggestion) =>
-        total + Number(suggestion.vote_count || 0),
-    0
-);
+        (total, suggestion) =>
+            total + Number(suggestion.vote_count || 0),
+        0
+    );
 
     const hasReachedSuggestionLimit =
         mySuggestionCount >= maxSuggestionsPerMember;
@@ -466,6 +474,7 @@ const PlanDetails = () => {
                 ← Back to My Plans
             </Link>
 
+            {/* Plan overview */}
             <div className="plan-overview-card">
                 <div className="plan-overview-top">
                     <span className="plan-category">
@@ -493,7 +502,9 @@ const PlanDetails = () => {
                             <span className="overview-meta-label">
                                 Date and Time
                             </span>
-                            <strong>{formatDate(plan.scheduled_at)}</strong>
+                            <strong>
+                                {formatDate(plan.scheduled_at)}
+                            </strong>
                         </div>
                     </div>
 
@@ -524,6 +535,7 @@ const PlanDetails = () => {
                 </div>
             </div>
 
+            {/* Plan members */}
             <section className="members-section">
                 <div className="members-section-heading">
                     <div>
@@ -544,8 +556,8 @@ const PlanDetails = () => {
                             <div>
                                 <h3>Invite your friends</h3>
                                 <p>
-                                    Create a shareable link so your friends can
-                                    join this plan.
+                                    Create a shareable link so your friends
+                                    can join this plan.
                                 </p>
                                 <span className="invite-expiry-note">
                                     Link expires in 24 hours or after 5 uses.
@@ -687,26 +699,100 @@ const PlanDetails = () => {
                     </span>
                 </div>
 
-                {selectedPlaceId && (
-                    <div className="selected-destination-card">
-                        <div className="selected-destination-icon">✓</div>
-                        <div>
-                            <span>Finalized Destination</span>
-                            <h3>
-                                {suggestions.find(
-                                    (item) => item.id === selectedPlaceId
-                                )?.name || "Selected destination"}
-                            </h3>
-                            <p>
-                                {suggestions.find(
-                                    (item) => item.id === selectedPlaceId
-                                )?.address}
-                            </p>
-                        </div>
+                {isPlanLocked && (
+                    <div className="inline-error">
+                        This plan is {placeStatus}. Place suggestions and
+                        voting are no longer available.
                     </div>
                 )}
 
-                {!isFinalized && (
+                {/* Selected Places section is always visible. */}
+                <section className="selected-places-section">
+                    <div className="selected-places-heading">
+                        <div>
+                            <h3>Selected Places</h3>
+                            <p>
+                                Places selected by the plan creator.
+                            </p>
+                        </div>
+
+                        <span className="members-count">
+                            {selectedPlaces.length}{" "}
+                            {selectedPlaces.length === 1
+                                ? "Selected"
+                                : "Selected"}
+                        </span>
+                    </div>
+
+                    {suggestionsLoading ? (
+                        <div className="members-loading">
+                            <div className="loading-spinner"></div>
+                            <p>Loading selected places...</p>
+                        </div>
+                    ) : selectedPlaces.length === 0 ? (
+                        <div className="members-empty">
+                            <h3>No places selected yet</h3>
+                            <p>
+                                The creator can select multiple places from
+                                the suggestions below.
+                            </p>
+                        </div>
+                    ) : (
+                        <div className="selected-places-list">
+                            {selectedPlaces.map((place) => (
+                                <div
+                                    className="selected-place-card"
+                                    key={place.id}
+                                >
+                                    <div className="selected-place-content">
+                                        <div className="selected-place-icon">
+                                            ✓
+                                        </div>
+
+                                        <div>
+                                            <h4>{place.name}</h4>
+                                            <p>
+                                                {place.address ||
+                                                    "Address unavailable"}
+                                            </p>
+
+                                            {place.google_maps_url && (
+                                                <a
+                                                    href={place.google_maps_url}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="place-map-link"
+                                                >
+                                                    View on Google Maps ↗
+                                                </a>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {isCreator && !isPlanLocked && (
+                                        <button
+                                            type="button"
+                                            className="remove-member-button"
+                                            onClick={() =>
+                                                handleToggleSelectedPlace(place)
+                                            }
+                                            disabled={
+                                                selectionLoadingId === place.id
+                                            }
+                                        >
+                                            {selectionLoadingId === place.id
+                                                ? "Removing..."
+                                                : "Remove Selection"}
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </section>
+
+                {/* Place search */}
+                {!isPlanLocked && (
                     <div className="place-search-card">
                         <h3>Search for places</h3>
                         <p>
@@ -769,7 +855,8 @@ const PlanDetails = () => {
                                                 handleAddSuggestion(place)
                                             }
                                             disabled={
-                                                addingPlaceId === place.placeId ||
+                                                addingPlaceId ===
+                                                    place.placeId ||
                                                 hasReachedSuggestionLimit
                                             }
                                         >
@@ -793,11 +880,13 @@ const PlanDetails = () => {
                     </div>
                 )}
 
+                {/* Shared suggestions */}
                 <div className="suggestions-heading">
                     <div>
                         <h3>Shared Place Suggestions</h3>
                         <p>
-                            All suggestions from your plan members appear here.
+                            All suggestions from your plan members appear
+                            here.
                         </p>
                     </div>
 
@@ -836,12 +925,24 @@ const PlanDetails = () => {
                 ) : (
                     <div className="place-suggestions-list">
                         {suggestions.map((suggestion) => {
-                            const isSelected =
-                                suggestion.id === selectedPlaceId;
+                            const isSelected = selectedPlaces.some(
+                                (place) => place.id === suggestion.id
+                            );
 
                             const canDelete =
                                 isCreator ||
                                 suggestion.suggested_by === user?.id;
+
+                            const voteCount = Number(
+                                suggestion.vote_count || 0
+                            );
+
+                            const votePercentage =
+                                totalVotes > 0
+                                    ? Math.round(
+                                        (voteCount / totalVotes) * 100
+                                    )
+                                    : 0;
 
                             return (
                                 <div
@@ -870,46 +971,37 @@ const PlanDetails = () => {
                                             Suggested by{" "}
                                             {suggestion.suggested_by_name}
                                         </span>
+
+                                        {/* Voting progress bar */}
                                         <div className="place-voting-results">
-    <div className="place-voting-progress">
-        <div
-            className="place-voting-progress-fill"
-            style={{
-                width: `${
-                    totalVotes > 0
-                        ? (Number(suggestion.vote_count || 0) /
-                            totalVotes) * 100
-                        : 0
-                }%`,
-            }}
-        ></div>
-    </div>
+                                            <div className="place-voting-progress">
+                                                <div
+                                                    className="place-voting-progress-fill"
+                                                    style={{
+                                                        width: `${votePercentage}%`,
+                                                    }}
+                                                ></div>
+                                            </div>
 
-    <div className="place-voting-info">
-        <span>
-            {suggestion.vote_count}{" "}
-            {Number(suggestion.vote_count) === 1
-                ? "vote"
-                : "votes"}
-        </span>
+                                            <div className="place-voting-info">
+                                                <span>
+                                                    {voteCount}{" "}
+                                                    {voteCount === 1
+                                                        ? "vote"
+                                                        : "votes"}
+                                                </span>
 
-        <strong>
-            {totalVotes > 0
-                ? Math.round(
-                    (Number(suggestion.vote_count || 0) /
-                        totalVotes) * 100
-                )
-                : 0}
-            %
-        </strong>
-    </div>
+                                                <strong>
+                                                    {votePercentage}%
+                                                </strong>
+                                            </div>
 
-    {suggestion.has_voted && (
-        <span className="your-vote-indicator">
-            ✓ Your vote
-        </span>
-    )}
-</div>
+                                            {suggestion.has_voted && (
+                                                <span className="your-vote-indicator">
+                                                    ✓ Your vote
+                                                </span>
+                                            )}
+                                        </div>
 
                                         {suggestion.google_maps_url && (
                                             <a
@@ -924,8 +1016,7 @@ const PlanDetails = () => {
                                     </div>
 
                                     <div className="place-suggestion-actions">
-
-                                        {!isFinalized && (
+                                        {!isPlanLocked && (
                                             <button
                                                 type="button"
                                                 className={
@@ -944,7 +1035,7 @@ const PlanDetails = () => {
                                             </button>
                                         )}
 
-                                        {!isFinalized && canDelete && (
+                                        {!isPlanLocked && canDelete && (
                                             <button
                                                 type="button"
                                                 className="remove-member-button"
@@ -965,26 +1056,28 @@ const PlanDetails = () => {
                                             </button>
                                         )}
 
-                                        {isCreator &&
-                                            !isFinalized &&
-                                            !isSelected && (
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-secondary"
-                                                    onClick={() =>
-                                                        handleFinalizePlace(
-                                                            suggestion
-                                                        )
-                                                    }
-                                                    disabled={
-                                                        finalizingLoading
-                                                    }
-                                                >
-                                                    {finalizingLoading
-                                                        ? "Finalizing..."
-                                                        : "Select Destination"}
-                                                </button>
-                                            )}
+                                        {isCreator && !isPlanLocked && (
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary"
+                                                onClick={() =>
+                                                    handleToggleSelectedPlace(
+                                                        suggestion
+                                                    )
+                                                }
+                                                disabled={
+                                                    selectionLoadingId ===
+                                                    suggestion.id
+                                                }
+                                            >
+                                                {selectionLoadingId ===
+                                                suggestion.id
+                                                    ? "Updating..."
+                                                    : isSelected
+                                                        ? "Remove Selection"
+                                                        : "Select Place"}
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
                             );
@@ -993,6 +1086,7 @@ const PlanDetails = () => {
                 )}
             </section>
 
+            {/* Other plan features */}
             <div className="plan-workspace-heading">
                 <div>
                     <h2>More Plan Features</h2>

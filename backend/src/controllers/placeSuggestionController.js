@@ -16,13 +16,14 @@ const isValidUUID = (value) => {
 const emitPlanEvent = (planId, event, data) => {
     try {
         getIO().to(`plan:${planId}`).emit(event, data);
-    }
-    catch (err) {
+    } catch (err) {
         console.error("Place Suggestion Socket Error:", err);
     }
 };
 
-// Check whether a plan is available for suggestions and voting
+// Check whether the plan is still accepting place suggestions and votes.
+// Locking the plan row also prevents concurrent changes from bypassing
+// the per-member suggestion limit or plan-status checks.
 const checkPlanAvailability = async (client, planId) => {
     const result = await client.query(
         `SELECT id, creator_id, status
@@ -63,7 +64,7 @@ const checkMembership = async (client, planId, userId) => {
     return result.rows[0] || null;
 };
 
-// GET all place suggestions for a plan
+// Get all place suggestions and selected places for a plan
 const getPlaceSuggestions = async (req, res) => {
     try {
         const { planId } = req.params;
@@ -90,6 +91,20 @@ const getPlaceSuggestions = async (req, res) => {
             });
         }
 
+        const planResult = await pool.query(
+            `SELECT status
+             FROM plans
+             WHERE id = $1`,
+            [planId]
+        );
+
+        if (planResult.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Plan not found."
+            });
+        }
+
         const result = await pool.query(
             `SELECT
                 ps.id,
@@ -103,41 +118,58 @@ const getPlaceSuggestions = async (req, res) => {
                 ps.suggested_by,
                 ps.created_at,
                 u.name AS suggested_by_name,
-                COUNT(pv.id)::INTEGER AS vote_count,
+
+                COUNT(DISTINCT pv.id)::INTEGER AS vote_count,
+
                 EXISTS (
                     SELECT 1
                     FROM place_votes my_vote
                     WHERE my_vote.suggestion_id = ps.id
-                    AND my_vote.user_id = $2
+                      AND my_vote.plan_id = ps.plan_id
+                      AND my_vote.user_id = $2
                 ) AS has_voted,
-                p.selected_place_id = ps.id AS is_selected
+
+                EXISTS (
+                    SELECT 1
+                    FROM plan_selected_places selected
+                    WHERE selected.suggestion_id = ps.id
+                      AND selected.plan_id = ps.plan_id
+                ) AS is_selected
+
              FROM place_suggestions ps
-             JOIN users u ON u.id = ps.suggested_by
-             JOIN plans p ON p.id = ps.plan_id
-             LEFT JOIN place_votes pv ON pv.suggestion_id = ps.id
+
+             JOIN users u
+                ON u.id = ps.suggested_by
+
+             LEFT JOIN place_votes pv
+                ON pv.suggestion_id = ps.id
+               AND pv.plan_id = ps.plan_id
+
              WHERE ps.plan_id = $1
-             GROUP BY ps.id, u.name, p.selected_place_id
+
+             GROUP BY ps.id, u.name
+
              ORDER BY vote_count DESC, ps.created_at ASC`,
             [planId, userId]
         );
 
-        const planResult = await pool.query(
-            `SELECT selected_place_id, status
-             FROM plans
-             WHERE id = $1`,
-            [planId]
+        const suggestions = result.rows;
+
+        // Selected places are a separate collection.
+        // They are still present in suggestions as well.
+        const selectedPlaces = suggestions.filter(
+            (suggestion) => suggestion.is_selected
         );
 
         return res.status(200).json({
             success: true,
-            count: result.rows.length,
-            suggestions: result.rows,
-            selectedPlaceId: planResult.rows[0].selected_place_id,
+            count: suggestions.length,
+            suggestions,
+            selectedPlaces,
             planStatus: planResult.rows[0].status,
             maxSuggestionsPerMember: MAX_PLACE_SUGGESTIONS_PER_MEMBER
         });
-    }
-    catch (err) {
+    } catch (err) {
         console.error("Get Place Suggestions Error:", err);
 
         return res.status(500).json({
@@ -147,9 +179,10 @@ const getPlaceSuggestions = async (req, res) => {
     }
 };
 
-// POST a new place suggestion
+// Add a new place suggestion
 const addPlaceSuggestion = async (req, res) => {
-    const client = await pool.connect();
+    let client;
+    let transactionStarted = false;
 
     try {
         const { planId } = req.params;
@@ -161,7 +194,7 @@ const addPlaceSuggestion = async (req, res) => {
             address,
             location,
             googleMapsUrl
-        } = req.body;
+        } = req.body || {};
 
         if (!isValidUUID(planId)) {
             return res.status(400).json({
@@ -220,7 +253,8 @@ const addPlaceSuggestion = async (req, res) => {
 
         if (
             googleMapsUrl != null &&
-            (typeof googleMapsUrl !== "string" || googleMapsUrl.length > 2000)
+            (typeof googleMapsUrl !== "string" ||
+                googleMapsUrl.length > 2000)
         ) {
             return res.status(400).json({
                 success: false,
@@ -228,12 +262,16 @@ const addPlaceSuggestion = async (req, res) => {
             });
         }
 
+        client = await pool.connect();
+
         await client.query("BEGIN");
+        transactionStarted = true;
 
         const availability = await checkPlanAvailability(client, planId);
 
         if (availability.error) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(availability.status).json({
                 success: false,
@@ -245,6 +283,7 @@ const addPlaceSuggestion = async (req, res) => {
 
         if (!membership) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(403).json({
                 success: false,
@@ -264,6 +303,7 @@ const addPlaceSuggestion = async (req, res) => {
             MAX_PLACE_SUGGESTIONS_PER_MEMBER
         ) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(409).json({
                 success: false,
@@ -297,6 +337,7 @@ const addPlaceSuggestion = async (req, res) => {
         );
 
         await client.query("COMMIT");
+        transactionStarted = false;
 
         const suggestion = result.rows[0];
 
@@ -309,9 +350,10 @@ const addPlaceSuggestion = async (req, res) => {
             message: "Place suggestion added successfully.",
             suggestion
         });
-    }
-    catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+    } catch (err) {
+        if (client && transactionStarted) {
+            await client.query("ROLLBACK").catch(() => {});
+        }
 
         if (err.code === "23505") {
             return res.status(409).json({
@@ -326,15 +368,16 @@ const addPlaceSuggestion = async (req, res) => {
             success: false,
             message: "Failed to add place suggestion."
         });
-    }
-    finally {
-        client.release();
+    } finally {
+        if (client) client.release();
     }
 };
 
-// DELETE a place suggestion
+// Delete a place suggestion
+// The creator or the person who suggested it can delete it.
 const deletePlaceSuggestion = async (req, res) => {
-    const client = await pool.connect();
+    let client;
+    let transactionStarted = false;
 
     try {
         const { planId, suggestionId } = req.params;
@@ -347,12 +390,16 @@ const deletePlaceSuggestion = async (req, res) => {
             });
         }
 
+        client = await pool.connect();
+
         await client.query("BEGIN");
+        transactionStarted = true;
 
         const availability = await checkPlanAvailability(client, planId);
 
         if (availability.error) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(availability.status).json({
                 success: false,
@@ -364,6 +411,7 @@ const deletePlaceSuggestion = async (req, res) => {
 
         if (!membership) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(403).json({
                 success: false,
@@ -374,11 +422,11 @@ const deletePlaceSuggestion = async (req, res) => {
         const result = await client.query(
             `DELETE FROM place_suggestions
              WHERE id = $1
-             AND plan_id = $2
-             AND (
-                suggested_by = $3
-                OR $3 = $4
-             )
+               AND plan_id = $2
+               AND (
+                    suggested_by = $3
+                    OR $3 = $4
+               )
              RETURNING id`,
             [
                 suggestionId,
@@ -390,6 +438,7 @@ const deletePlaceSuggestion = async (req, res) => {
 
         if (result.rows.length === 0) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(404).json({
                 success: false,
@@ -398,7 +447,10 @@ const deletePlaceSuggestion = async (req, res) => {
         }
 
         await client.query("COMMIT");
+        transactionStarted = false;
 
+        // Related votes and selected-place entries are deleted
+        // automatically through the database foreign keys.
         emitPlanEvent(planId, "place-suggestion-removed", {
             suggestionId
         });
@@ -407,9 +459,10 @@ const deletePlaceSuggestion = async (req, res) => {
             success: true,
             message: "Place suggestion removed successfully."
         });
-    }
-    catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+    } catch (err) {
+        if (client && transactionStarted) {
+            await client.query("ROLLBACK").catch(() => {});
+        }
 
         console.error("Delete Place Suggestion Error:", err);
 
@@ -417,19 +470,19 @@ const deletePlaceSuggestion = async (req, res) => {
             success: false,
             message: "Failed to remove place suggestion."
         });
-    }
-    finally {
-        client.release();
+    } finally {
+        if (client) client.release();
     }
 };
 
-// POST or change the current user's vote
+// Vote for a place or change the current user's vote
 const voteForPlace = async (req, res) => {
-    const client = await pool.connect();
+    let client;
+    let transactionStarted = false;
 
     try {
         const { planId } = req.params;
-        const { suggestionId } = req.body;
+        const { suggestionId } = req.body || {};
         const userId = req.user.userId;
 
         if (!isValidUUID(planId) || !isValidUUID(suggestionId)) {
@@ -439,12 +492,16 @@ const voteForPlace = async (req, res) => {
             });
         }
 
+        client = await pool.connect();
+
         await client.query("BEGIN");
+        transactionStarted = true;
 
         const availability = await checkPlanAvailability(client, planId);
 
         if (availability.error) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(availability.status).json({
                 success: false,
@@ -456,6 +513,7 @@ const voteForPlace = async (req, res) => {
 
         if (!membership) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(403).json({
                 success: false,
@@ -472,6 +530,7 @@ const voteForPlace = async (req, res) => {
 
         if (suggestion.rows.length === 0) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(404).json({
                 success: false,
@@ -495,6 +554,7 @@ const voteForPlace = async (req, res) => {
         );
 
         await client.query("COMMIT");
+        transactionStarted = false;
 
         emitPlanEvent(planId, "place-vote-updated", {
             suggestionId,
@@ -506,9 +566,10 @@ const voteForPlace = async (req, res) => {
             message: "Your vote has been recorded.",
             vote: result.rows[0]
         });
-    }
-    catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+    } catch (err) {
+        if (client && transactionStarted) {
+            await client.query("ROLLBACK").catch(() => {});
+        }
 
         console.error("Vote For Place Error:", err);
 
@@ -516,15 +577,15 @@ const voteForPlace = async (req, res) => {
             success: false,
             message: "Failed to record your vote."
         });
-    }
-    finally {
-        client.release();
+    } finally {
+        if (client) client.release();
     }
 };
 
-// DELETE the current user's vote
+// Remove the current user's vote
 const removePlaceVote = async (req, res) => {
-    const client = await pool.connect();
+    let client;
+    let transactionStarted = false;
 
     try {
         const { planId } = req.params;
@@ -537,12 +598,16 @@ const removePlaceVote = async (req, res) => {
             });
         }
 
+        client = await pool.connect();
+
         await client.query("BEGIN");
+        transactionStarted = true;
 
         const availability = await checkPlanAvailability(client, planId);
 
         if (availability.error) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(availability.status).json({
                 success: false,
@@ -554,6 +619,7 @@ const removePlaceVote = async (req, res) => {
 
         if (!membership) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(403).json({
                 success: false,
@@ -569,6 +635,7 @@ const removePlaceVote = async (req, res) => {
         );
 
         await client.query("COMMIT");
+        transactionStarted = false;
 
         emitPlanEvent(planId, "place-vote-updated", {
             suggestionId: null,
@@ -581,9 +648,10 @@ const removePlaceVote = async (req, res) => {
                 ? "Your vote has been removed."
                 : "You had not voted for any place."
         });
-    }
-    catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+    } catch (err) {
+        if (client && transactionStarted) {
+            await client.query("ROLLBACK").catch(() => {});
+        }
 
         console.error("Remove Place Vote Error:", err);
 
@@ -591,19 +659,20 @@ const removePlaceVote = async (req, res) => {
             success: false,
             message: "Failed to remove your vote."
         });
-    }
-    finally {
-        client.release();
+    } finally {
+        if (client) client.release();
     }
 };
 
-// POST to finalize the destination (creator only)
-const finalizePlace = async (req, res) => {
-    const client = await pool.connect();
+// Add a suggestion to the Selected Places list (creator only).
+// This does NOT finalize the plan or change its status.
+const addSelectedPlace = async (req, res) => {
+    let client;
+    let transactionStarted = false;
 
     try {
         const { planId } = req.params;
-        const { suggestionId } = req.body;
+        const { suggestionId } = req.body || {};
         const userId = req.user.userId;
 
         if (!isValidUUID(planId) || !isValidUUID(suggestionId)) {
@@ -613,42 +682,30 @@ const finalizePlace = async (req, res) => {
             });
         }
 
+        client = await pool.connect();
+
         await client.query("BEGIN");
+        transactionStarted = true;
 
-        const planResult = await client.query(
-            `SELECT id, creator_id, status
-             FROM plans
-             WHERE id = $1
-             FOR UPDATE`,
-            [planId]
-        );
+        const availability = await checkPlanAvailability(client, planId);
 
-        if (planResult.rows.length === 0) {
+        if (availability.error) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
-            return res.status(404).json({
+            return res.status(availability.status).json({
                 success: false,
-                message: "Plan not found."
+                message: availability.error
             });
         }
 
-        const plan = planResult.rows[0];
-
-        if (plan.creator_id !== userId) {
+        if (availability.plan.creator_id !== userId) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(403).json({
                 success: false,
-                message: "Only the plan creator can finalize the destination."
-            });
-        }
-
-        if (plan.status !== "planning") {
-            await client.query("ROLLBACK");
-
-            return res.status(400).json({
-                success: false,
-                message: "This plan has already been finalized or cancelled."
+                message: "Only the plan creator can select places."
             });
         }
 
@@ -661,49 +718,154 @@ const finalizePlace = async (req, res) => {
 
         if (suggestion.rows.length === 0) {
             await client.query("ROLLBACK");
+            transactionStarted = false;
 
             return res.status(404).json({
                 success: false,
-                message: "The selected place suggestion was not found."
+                message: "Place suggestion not found."
             });
         }
 
-        await client.query(
-            `UPDATE plans
-             SET selected_place_id = $1,
-                 status = 'finalized',
-                 updated_at = NOW()
-             WHERE id = $2`,
-            [suggestionId, planId]
+        const result = await client.query(
+            `INSERT INTO plan_selected_places (
+                plan_id,
+                suggestion_id,
+                selected_by
+             )
+             VALUES ($1, $2, $3)
+             ON CONFLICT (plan_id, suggestion_id) DO NOTHING
+             RETURNING id, plan_id, suggestion_id, selected_by, selected_at`,
+            [planId, suggestionId, userId]
         );
 
         await client.query("COMMIT");
+        transactionStarted = false;
 
-        const selectedPlace = suggestion.rows[0];
+        const selectedPlace = {
+            ...suggestion.rows[0],
+            ...(result.rows[0] || {
+                plan_id: planId,
+                suggestion_id: suggestionId,
+                selected_by: userId
+            }),
+            is_selected: true
+        };
 
-        emitPlanEvent(planId, "place-finalized", {
-            selectedPlace,
-            planId
+        emitPlanEvent(planId, "place-selected", {
+            planId,
+            suggestionId,
+            selectedPlace
         });
 
         return res.status(200).json({
             success: true,
-            message: "Destination finalized successfully.",
+            message: result.rows.length
+                ? "Place added to Selected Places."
+                : "This place is already selected.",
             selectedPlace
         });
-    }
-    catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+    } catch (err) {
+        if (client && transactionStarted) {
+            await client.query("ROLLBACK").catch(() => {});
+        }
 
-        console.error("Finalize Place Error:", err);
+        console.error("Add Selected Place Error:", err);
 
         return res.status(500).json({
             success: false,
-            message: "Failed to finalize the destination."
+            message: "Failed to select this place."
         });
+    } finally {
+        if (client) client.release();
     }
-    finally {
-        client.release();
+};
+
+// Remove a place from Selected Places (creator only).
+// The original suggestion and its votes are preserved.
+const removeSelectedPlace = async (req, res) => {
+    let client;
+    let transactionStarted = false;
+
+    try {
+        const { planId, suggestionId } = req.params;
+        const userId = req.user.userId;
+
+        if (!isValidUUID(planId) || !isValidUUID(suggestionId)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid plan or suggestion ID."
+            });
+        }
+
+        client = await pool.connect();
+
+        await client.query("BEGIN");
+        transactionStarted = true;
+
+        const availability = await checkPlanAvailability(client, planId);
+
+        if (availability.error) {
+            await client.query("ROLLBACK");
+            transactionStarted = false;
+
+            return res.status(availability.status).json({
+                success: false,
+                message: availability.error
+            });
+        }
+
+        if (availability.plan.creator_id !== userId) {
+            await client.query("ROLLBACK");
+            transactionStarted = false;
+
+            return res.status(403).json({
+                success: false,
+                message: "Only the plan creator can remove selected places."
+            });
+        }
+
+        const result = await client.query(
+            `DELETE FROM plan_selected_places
+             WHERE plan_id = $1 AND suggestion_id = $2
+             RETURNING suggestion_id`,
+            [planId, suggestionId]
+        );
+
+        if (result.rows.length === 0) {
+            await client.query("ROLLBACK");
+            transactionStarted = false;
+
+            return res.status(404).json({
+                success: false,
+                message: "This place is not in Selected Places."
+            });
+        }
+
+        await client.query("COMMIT");
+        transactionStarted = false;
+
+        emitPlanEvent(planId, "place-unselected", {
+            planId,
+            suggestionId
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Place removed from Selected Places. Its suggestion and votes are unchanged."
+        });
+    } catch (err) {
+        if (client && transactionStarted) {
+            await client.query("ROLLBACK").catch(() => {});
+        }
+
+        console.error("Remove Selected Place Error:", err);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to remove selected place."
+        });
+    } finally {
+        if (client) client.release();
     }
 };
 
@@ -713,5 +875,6 @@ module.exports = {
     deletePlaceSuggestion,
     voteForPlace,
     removePlaceVote,
-    finalizePlace
+    addSelectedPlace,
+    removeSelectedPlace
 };

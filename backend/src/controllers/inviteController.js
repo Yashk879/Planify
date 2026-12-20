@@ -14,7 +14,7 @@ const isValidUUID = (value) => {
         /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 };
 
-// Helper to broadcast events to a plan room
+// Broadcast events to a plan room
 const emitPlanEvent = (planId, event, data) => {
     try {
         getIO().to(`plan:${planId}`).emit(event, data);
@@ -60,7 +60,8 @@ const createInvite = async (req, res) => {
         }
 
         const planResult = await pool.query(
-            `SELECT id FROM plans
+            `SELECT id
+             FROM plans
              WHERE id = $1 AND creator_id = $2`,
             [planId, userId]
         );
@@ -194,7 +195,8 @@ const joinPlan = async (req, res) => {
         }
 
         const memberResult = await client.query(
-            `SELECT id FROM plan_members
+            `SELECT id
+             FROM plan_members
              WHERE plan_id = $1 AND user_id = $2`,
             [invite.plan_id, userId]
         );
@@ -208,12 +210,24 @@ const joinPlan = async (req, res) => {
             });
         }
 
+        // Add the user to the plan
         await client.query(
             `INSERT INTO plan_members (plan_id, user_id, role)
              VALUES ($1, $2, 'member')`,
             [invite.plan_id, userId]
         );
 
+        // Save permanent invite history.
+        // This is only done when joining through an invitation link.
+        await client.query(
+            `INSERT INTO plan_invite_history
+                (plan_id, invited_by, user_id)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (plan_id, user_id) DO NOTHING`,
+            [invite.plan_id, invite.created_by, userId]
+        );
+
+        // Increment invitation usage count
         await client.query(
             `UPDATE plan_invites
              SET use_count = use_count + 1
@@ -344,6 +358,156 @@ const getPlanMembers = async (req, res) => {
     }
 };
 
+// Get users who previously joined any of the current creator's plans
+// through an invitation link created by that creator.
+const getPreviouslyInvitedMembers = async (req, res) => {
+    try {
+        const userId = req.user.userId;
+
+        const result = await pool.query(
+            `SELECT
+                u.id,
+                u.name,
+                u.email,
+                u.avatar_url,
+                MAX(h.joined_at) AS last_joined_at,
+                COUNT(DISTINCT h.plan_id)::INTEGER AS joined_plans_count
+             FROM plan_invite_history h
+             JOIN users u ON u.id = h.user_id
+             WHERE h.invited_by = $1
+             GROUP BY
+                u.id,
+                u.name,
+                u.email,
+                u.avatar_url
+             ORDER BY last_joined_at DESC`,
+            [userId]
+        );
+
+        return res.status(200).json({
+            success: true,
+            count: result.rows.length,
+            members: result.rows
+        });
+    } catch (err) {
+        console.error("Get Previously Invited Members Error:", err);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch previously invited members."
+        });
+    }
+};
+
+// Add a previously invited user to another plan (creator only).
+// This direct addition deliberately does NOT create invite history.
+const addExistingMember = async (req, res) => {
+    try {
+        const { planId } = req.params;
+        const { memberId } = req.body || {};
+        const userId = req.user.userId;
+
+        if (!isValidUUID(planId) || !isValidUUID(memberId)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid plan ID or member ID."
+            });
+        }
+
+        if (memberId === userId) {
+            return res.status(400).json({
+                success: false,
+                message: "You are already the creator of this plan."
+            });
+        }
+
+        // Only the creator can add members.
+        // ON CONFLICT protects against duplicate additions.
+        const insertResult = await pool.query(
+            `INSERT INTO plan_members (plan_id, user_id, role)
+             SELECT p.id, u.id, 'member'
+             FROM plans p
+             CROSS JOIN users u
+             WHERE p.id = $1
+               AND p.creator_id = $2
+               AND u.id = $3
+             ON CONFLICT (plan_id, user_id) DO NOTHING
+             RETURNING user_id`,
+            [planId, userId, memberId]
+        );
+
+        if (insertResult.rows.length === 0) {
+            const planResult = await pool.query(
+                `SELECT id
+                 FROM plans
+                 WHERE id = $1 AND creator_id = $2`,
+                [planId, userId]
+            );
+
+            if (planResult.rows.length === 0) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Plan not found or you are not the creator."
+                });
+            }
+
+            const userResult = await pool.query(
+                `SELECT id FROM users WHERE id = $1`,
+                [memberId]
+            );
+
+            if (userResult.rows.length === 0) {
+                return res.status(404).json({
+                    success: false,
+                    message: "User not found."
+                });
+            }
+
+            return res.status(409).json({
+                success: false,
+                message: "This user is already a member of the plan."
+            });
+        }
+
+        emitPlanEvent(planId, "member-joined", {
+            planId,
+            userId: memberId
+        });
+
+        try {
+            const creatorResult = await pool.query(
+                `SELECT name FROM users WHERE id = $1`,
+                [userId]
+            );
+
+            const creatorName = creatorResult.rows[0]?.name || "The plan creator";
+
+            await createNotification({
+                userId: memberId,
+                planId,
+                type: "member_added",
+                title: "Added to a plan",
+                message: `${creatorName} added you to a plan.`
+            });
+        } catch (notificationErr) {
+            console.error("Add Member Notification Error:", notificationErr);
+        }
+
+        return res.status(201).json({
+            success: true,
+            message: "Member added to the plan successfully.",
+            memberId
+        });
+    } catch (err) {
+        console.error("Add Existing Member Error:", err);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to add member to the plan."
+        });
+    }
+};
+
 // Remove a member (creator only)
 const removeMember = async (req, res) => {
     try {
@@ -413,6 +577,9 @@ const removeMember = async (req, res) => {
             console.error("Removal Notification Error:", notificationErr);
         }
 
+        // Do not delete plan_invite_history.
+        // The user must remain in the creator's Invited Members list.
+
         return res.status(200).json({
             success: true,
             message: "Member removed successfully."
@@ -476,6 +643,8 @@ module.exports = {
     createInvite,
     joinPlan,
     getPlanMembers,
+    getPreviouslyInvitedMembers,
+    addExistingMember,
     removeMember,
     revokeInvite
 };

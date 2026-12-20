@@ -287,7 +287,6 @@ const deleteAvailability = async (req, res) => {
     }
     catch (err) {
         console.error("Delete Availability Error:", err);
-
         return res.status(500).json({
             success: false,
             message: "Failed to delete availability."
@@ -295,9 +294,4 @@ const deleteAvailability = async (req, res) => {
     }
 };
 
-module.exports = {
-    addAvailability,
-    getPlanAvailability,
-    updateAvailability,
-    deleteAvailability
-};
+module.exports = {addAvailability,getPlanAvailability,updateAvailability,deleteAvailability};
