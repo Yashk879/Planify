@@ -1,0 +1,561 @@
+/* =========================================
+   TIME POLL SECTION
+========================================= */
+
+.time-poll-section {
+    width: 100%;
+    margin-top: 32px;
+}
+
+.time-poll-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 22px;
+}
+
+.time-poll-heading h2 {
+    margin: 0 0 7px;
+    font-size: 24px;
+    font-weight: 700;
+}
+
+.time-poll-heading p {
+    margin: 0;
+    color: var(--text-secondary, #777);
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.time-poll-status {
+    padding: 7px 13px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: capitalize;
+    white-space: nowrap;
+}
+
+.time-poll-status-open {
+    background: #e5f8ed;
+    color: #168348;
+}
+
+.time-poll-status-closed {
+    background: #f1f1f1;
+    color: #666;
+}
+
+/* =========================================
+   CREATE POLL
+========================================= */
+
+.time-poll-create-card,
+.time-poll-empty-card {
+    padding: 28px;
+    border: 1px solid var(--border-color, #e8e8e8);
+    border-radius: 16px;
+    background: var(--card-background, #fff);
+    text-align: center;
+}
+
+.time-poll-empty-icon {
+    width: 52px;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 16px;
+    border-radius: 14px;
+    background: #edf3ff;
+    color: #4169d8;
+    font-size: 25px;
+}
+
+.time-poll-create-card h3,
+.time-poll-empty-card h3 {
+    margin: 0 0 8px;
+    font-size: 19px;
+    font-weight: 700;
+}
+
+.time-poll-create-card > p,
+.time-poll-empty-card p {
+    max-width: 540px;
+    margin: 0 auto 22px;
+    color: var(--text-secondary, #777);
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.time-poll-create-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    max-width: 700px;
+    margin: 0 auto;
+    text-align: left;
+}
+
+.time-input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.time-input-group label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary, #333);
+}
+
+.time-input-group input,
+.time-suggest-controls input {
+    width: 100%;
+    min-width: 0;
+    padding: 12px 13px;
+    border: 1px solid var(--border-color, #dedede);
+    border-radius: 9px;
+    outline: none;
+    background: var(--input-background, #fff);
+    color: var(--text-primary, #333);
+    font-family: inherit;
+    font-size: 13px;
+    box-sizing: border-box;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.time-input-group input:focus,
+.time-suggest-controls input:focus {
+    border-color: #5579e8;
+    box-shadow: 0 0 0 3px rgba(85, 121, 232, 0.12);
+}
+
+.time-poll-create-form > button {
+    grid-column: 1 / -1;
+    justify-self: center;
+    min-width: 180px;
+    margin-top: 5px;
+}
+
+/* =========================================
+   POLL QUESTION CARD
+========================================= */
+
+.time-poll-question-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    padding: 22px;
+    margin-bottom: 18px;
+    border: 1px solid var(--border-color, #e8e8e8);
+    border-radius: 14px;
+    background: var(--card-background, #fff);
+}
+
+.time-poll-eyebrow {
+    display: inline-block;
+    margin-bottom: 8px;
+    color: #5579e8;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+.time-poll-question-card h3 {
+    margin: 0 0 7px;
+    font-size: 19px;
+    font-weight: 700;
+}
+
+.time-poll-question-card p {
+    margin: 0;
+    color: var(--text-secondary, #777);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.time-poll-member-count {
+    min-width: 70px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    border-radius: 12px;
+    background: #f2f5ff;
+    color: #4169d8;
+}
+
+.time-poll-member-count strong {
+    font-size: 22px;
+    line-height: 1.2;
+}
+
+.time-poll-member-count span {
+    margin-top: 3px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* =========================================
+   SUGGEST ANOTHER TIME
+========================================= */
+
+.time-suggest-form {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    padding: 20px;
+    margin-bottom: 20px;
+    border: 1px solid var(--border-color, #e8e8e8);
+    border-radius: 14px;
+    background: var(--card-background, #fff);
+}
+
+.time-suggest-form-text h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.time-suggest-form-text p {
+    margin: 0;
+    color: var(--text-secondary, #777);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.time-suggest-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.time-suggest-controls input {
+    min-width: 210px;
+}
+
+.time-suggest-controls button {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.time-suggestion-limit {
+    padding: 12px 15px;
+    margin: 0 0 18px;
+    border-radius: 9px;
+    background: #fff7e6;
+    color: #956414;
+    font-size: 13px;
+}
+
+/* =========================================
+   TIME OPTIONS
+========================================= */
+
+.time-options-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.time-option-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    padding: 20px;
+    border: 1px solid var(--border-color, #e8e8e8);
+    border-radius: 14px;
+    background: var(--card-background, #fff);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.time-option-card:hover {
+    border-color: #cbd5f5;
+}
+
+.time-option-voted {
+    border-color: #6d8ce8;
+    background: #fbfcff;
+}
+
+.time-option-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 15px;
+    flex: 1;
+    min-width: 0;
+}
+
+.time-option-date-icon {
+    width: 43px;
+    height: 43px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 11px;
+    background: #edf3ff;
+    color: #4169d8;
+    font-size: 20px;
+}
+
+.time-option-details {
+    flex: 1;
+    min-width: 0;
+}
+
+.time-option-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.time-option-title-row h4 {
+    margin: 0;
+    color: var(--text-primary, #252525);
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.5;
+}
+
+.time-your-vote {
+    padding: 4px 8px;
+    border-radius: 20px;
+    background: #e5f8ed;
+    color: #168348;
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.time-option-proposer {
+    display: block;
+    margin-top: 5px;
+    color: var(--text-secondary, #888);
+    font-size: 11px;
+}
+
+/* =========================================
+   VOTING PROGRESS
+========================================= */
+
+.time-vote-progress {
+    max-width: 480px;
+    margin-top: 16px;
+}
+
+.time-vote-progress-track {
+    width: 100%;
+    height: 7px;
+    overflow: hidden;
+    border-radius: 20px;
+    background: #ededed;
+}
+
+.time-vote-progress-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: #6484e8;
+    transition: width 0.3s ease;
+}
+
+.time-vote-stats {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-top: 7px;
+    color: var(--text-secondary, #777);
+    font-size: 11px;
+}
+
+.time-vote-stats strong {
+    color: var(--text-primary, #333);
+    font-size: 12px;
+}
+
+.time-option-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 9px;
+    flex-shrink: 0;
+}
+
+.time-option-actions button {
+    min-width: 105px;
+    white-space: nowrap;
+}
+
+.btn-finalize {
+    padding: 10px 15px;
+    border: 1px solid #168348;
+    border-radius: 8px;
+    background: #e5f8ed;
+    color: #168348;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.2s ease;
+}
+
+.btn-finalize:hover:not(:disabled) {
+    background: #d2f1df;
+}
+
+.btn-finalize:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+/* =========================================
+   POLL MESSAGES
+========================================= */
+
+.time-poll-message {
+    padding: 12px 15px;
+    margin-bottom: 15px;
+    border-radius: 9px;
+    font-size: 13px;
+}
+
+.time-poll-closed-notice {
+    padding: 17px 18px;
+    margin-top: 18px;
+    border: 1px solid #e7e7e7;
+    border-radius: 11px;
+    background: #f7f7f7;
+}
+
+.time-poll-closed-notice strong {
+    display: block;
+    margin-bottom: 5px;
+    color: #555;
+    font-size: 14px;
+}
+
+.time-poll-closed-notice p {
+    margin: 0;
+    color: #777;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.time-poll-footer-note {
+    margin: 18px 0 0;
+    color: var(--text-secondary, #888);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+/* =========================================
+   RESPONSIVE DESIGN
+========================================= */
+
+@media (max-width: 768px) {
+    .time-poll-heading {
+        align-items: flex-start;
+    }
+
+    .time-poll-create-card,
+    .time-poll-empty-card {
+        padding: 22px 16px;
+    }
+
+    .time-poll-create-form {
+        grid-template-columns: 1fr;
+    }
+
+    .time-poll-create-form > button {
+        grid-column: auto;
+        width: 100%;
+    }
+
+    .time-suggest-form {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .time-suggest-controls {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .time-suggest-controls input {
+        min-width: 0;
+    }
+
+    .time-suggest-controls button {
+        width: 100%;
+    }
+
+    .time-option-card {
+        align-items: stretch;
+        flex-direction: column;
+        gap: 17px;
+    }
+
+    .time-option-actions {
+        flex-direction: row;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+    }
+
+    .time-option-actions button {
+        flex: 1;
+    }
+}
+
+@media (max-width: 480px) {
+    .time-poll-heading h2 {
+        font-size: 20px;
+    }
+
+    .time-poll-question-card {
+        align-items: flex-start;
+        padding: 17px;
+    }
+
+    .time-poll-member-count {
+        min-width: 55px;
+        padding: 9px;
+    }
+
+    .time-poll-member-count strong {
+        font-size: 19px;
+    }
+
+    .time-option-card {
+        padding: 15px;
+    }
+
+    .time-option-main {
+        gap: 10px;
+    }
+
+    .time-option-date-icon {
+        width: 36px;
+        height: 36px;
+        font-size: 17px;
+    }
+
+    .time-option-title-row h4 {
+        font-size: 13px;
+    }
+
+    .time-option-actions {
+        flex-direction: column;
+    }
+
+    .time-option-actions button {
+        width: 100%;
+    }
+}

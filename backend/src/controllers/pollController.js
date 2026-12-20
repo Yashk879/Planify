@@ -26,12 +26,11 @@ const parseDateTime = (value) => {
     return date;
 };
 
-// Helper to broadcast events to a plan room
+// Broadcast events to the plan room
 const emitPlanEvent = (planId, event, data) => {
     try {
         getIO().to(`plan:${planId}`).emit(event, data);
-    }
-    catch (err) {
+    } catch (err) {
         console.error("Socket Event Error:", err);
     }
 };
@@ -61,7 +60,6 @@ const createPoll = async (req, res) => {
             "budget"
         ];
 
-        // Validate plan ID
         if (!isValidUUID(planId)) {
             return res.status(400).json({
                 success: false,
@@ -69,7 +67,6 @@ const createPoll = async (req, res) => {
             });
         }
 
-        // Validate question and options
         if (
             typeof question !== "string" ||
             !question.trim() ||
@@ -89,15 +86,14 @@ const createPoll = async (req, res) => {
             });
         }
 
-        // Time polls support a maximum of three initial options
-        if (pollType === "time" && options.length > 3) {
+        // A time poll must have exactly two initial options.
+        if (pollType === "time" && options.length !== 2) {
             return res.status(400).json({
                 success: false,
-                message: "A time poll can have a maximum of three initial options."
+                message: "A time poll must have exactly two initial options."
             });
         }
 
-        // Time polls must allow only one vote per member
         if (
             allowMultiple !== undefined &&
             typeof allowMultiple !== "boolean"
@@ -115,7 +111,6 @@ const createPoll = async (req, res) => {
             });
         }
 
-        // Validate initial time options
         let normalizedOptions = [];
 
         if (pollType === "time") {
@@ -144,7 +139,6 @@ const createPoll = async (req, res) => {
             }
         }
 
-        // Validate expiration date
         let normalizedExpiresAt = null;
 
         if (expiresAt !== undefined && expiresAt !== null && expiresAt !== "") {
@@ -170,15 +164,13 @@ const createPoll = async (req, res) => {
             normalizedExpiresAt = expiryDate;
         }
 
-        // Connect only after validation
         client = await pool.connect();
 
         await client.query("BEGIN");
         transactionStarted = true;
 
-        // Lock the plan row
         const planResult = await client.query(
-            `SELECT id, creator_id
+            `SELECT id, creator_id, status
              FROM plans
              WHERE id = $1
              FOR UPDATE`,
@@ -197,7 +189,16 @@ const createPoll = async (req, res) => {
 
         const plan = planResult.rows[0];
 
-        // Verify plan membership
+        if (plan.status !== "planning") {
+            await client.query("ROLLBACK");
+            transactionStarted = false;
+
+            return res.status(400).json({
+                success: false,
+                message: "Polls cannot be created for a finalized or cancelled plan."
+            });
+        }
+
         const membership = await client.query(
             `SELECT 1 FROM plan_members
              WHERE plan_id = $1 AND user_id = $2`,
@@ -214,7 +215,6 @@ const createPoll = async (req, res) => {
             });
         }
 
-        // Only the plan creator can create the initial time poll
         if (pollType === "time") {
             if (plan.creator_id !== userId) {
                 await client.query("ROLLBACK");
@@ -222,11 +222,10 @@ const createPoll = async (req, res) => {
 
                 return res.status(403).json({
                     success: false,
-                    message: "Only the plan creator can create the time poll."
+                    message: "Only the plan creator can create the initial time poll."
                 });
             }
 
-            // Allow only one time poll per plan
             const existingPoll = await client.query(
                 `SELECT id FROM polls
                  WHERE plan_id = $1 AND poll_type = 'time'`,
@@ -244,7 +243,6 @@ const createPoll = async (req, res) => {
             }
         }
 
-        // Create poll
         const pollResult = await client.query(
             `INSERT INTO polls
                 (plan_id, created_by, question, poll_type,
@@ -265,16 +263,17 @@ const createPoll = async (req, res) => {
 
         let optionResult;
 
-        // Create initial time options with proposer information
         if (pollType === "time") {
             optionResult = { rows: [] };
 
             for (const option of normalizedOptions) {
                 const result = await client.query(
                     `INSERT INTO poll_options
-                        (poll_id, option_text, proposed_by, proposed_at)
-                     VALUES ($1, $2, $3, $4)
-                     RETURNING id, option_text, proposed_by, proposed_at`,
+                        (poll_id, option_text, proposed_by,
+                         proposed_at, is_initial)
+                     VALUES ($1, $2, $3, $4, TRUE)
+                     RETURNING id, option_text, proposed_by,
+                               proposed_at, is_initial`,
                     [
                         poll.id,
                         option.toISOString(),
@@ -285,16 +284,12 @@ const createPoll = async (req, res) => {
 
                 optionResult.rows.push(result.rows[0]);
             }
-        }
-        else {
-            // Existing behavior for activity, destination and budget polls
-            const optionValues = options.map(option => option.trim());
-
+        } else {
             optionResult = await client.query(
                 `INSERT INTO poll_options (poll_id, option_text)
                  SELECT $1, unnest($2::text[])
                  RETURNING id, option_text`,
-                [poll.id, optionValues]
+                [poll.id, options.map(option => option.trim())]
             );
         }
 
@@ -306,7 +301,6 @@ const createPoll = async (req, res) => {
             options: optionResult.rows
         };
 
-        // Broadcast only after successful commit
         emitPlanEvent(planId, "poll-created", {
             poll: createdPoll
         });
@@ -316,13 +310,11 @@ const createPoll = async (req, res) => {
             message: "Poll created successfully.",
             poll: createdPoll
         });
-    }
-    catch (err) {
+    } catch (err) {
         if (client && transactionStarted) {
             try {
                 await client.query("ROLLBACK");
-            }
-            catch (rollbackErr) {
+            } catch (rollbackErr) {
                 console.error("Create Poll Rollback Error:", rollbackErr);
             }
         }
@@ -333,11 +325,8 @@ const createPoll = async (req, res) => {
             success: false,
             message: "Failed to create poll."
         });
-    }
-    finally {
-        if (client) {
-            client.release();
-        }
+    } finally {
+        if (client) client.release();
     }
 };
 
@@ -386,6 +375,7 @@ const getPlanPolls = async (req, res) => {
                             'proposed_at', po.proposed_at,
                             'proposed_by', po.proposed_by,
                             'proposer_name', proposer.name,
+                            'is_initial', po.is_initial,
                             'vote_count', COALESCE(vote_counts.vote_count, 0),
                             'voted_by_me', EXISTS (
                                 SELECT 1 FROM votes my_vote
@@ -403,10 +393,12 @@ const getPlanPolls = async (req, res) => {
              LEFT JOIN poll_options po ON po.poll_id = p.id
              LEFT JOIN users proposer ON proposer.id = po.proposed_by
              LEFT JOIN (
-                 SELECT option_id, COUNT(*)::int AS vote_count
+                 SELECT poll_id, option_id, COUNT(*)::int AS vote_count
                  FROM votes
-                 GROUP BY option_id
-             ) vote_counts ON vote_counts.option_id = po.id
+                 GROUP BY poll_id, option_id
+             ) vote_counts
+                ON vote_counts.poll_id = p.id
+                AND vote_counts.option_id = po.id
              WHERE p.plan_id = $1
              GROUP BY p.id, u.name
              ORDER BY p.created_at DESC`,
@@ -418,8 +410,7 @@ const getPlanPolls = async (req, res) => {
             count: result.rows.length,
             polls: result.rows
         });
-    }
-    catch (err) {
+    } catch (err) {
         console.error("Get Polls Error:", err);
 
         return res.status(500).json({
@@ -460,10 +451,13 @@ const addTimeOption = async (req, res) => {
         await client.query("BEGIN");
         transactionStarted = true;
 
-        // Lock the poll so simultaneous suggestions cannot exceed the limit
         const pollResult = await client.query(
-            `SELECT p.id, p.poll_type, p.status, p.expires_at,
-                    p.created_at, pl.creator_id
+            `SELECT
+                p.id,
+                p.poll_type,
+                p.status,
+                p.expires_at,
+                pl.status AS plan_status
              FROM polls p
              JOIN plans pl ON pl.id = p.plan_id
              JOIN plan_members pm ON pm.plan_id = p.plan_id
@@ -498,6 +492,7 @@ const addTimeOption = async (req, res) => {
 
         if (
             poll.status !== "open" ||
+            poll.plan_status !== "planning" ||
             (poll.expires_at && new Date(poll.expires_at) <= new Date())
         ) {
             await client.query("ROLLBACK");
@@ -505,18 +500,18 @@ const addTimeOption = async (req, res) => {
 
             return res.status(400).json({
                 success: false,
-                message: "This time poll is closed or has expired."
+                message: "This time poll is closed, expired, or its plan is no longer open."
             });
         }
 
-        // Count only additional suggestions made after initial poll creation
+        // Count only additional suggestions, not initial options.
         const suggestionCount = await client.query(
             `SELECT COUNT(*)::int AS count
              FROM poll_options
              WHERE poll_id = $1
              AND proposed_by = $2
-             AND created_at > $3`,
-            [pollId, userId, poll.created_at]
+             AND is_initial = FALSE`,
+            [pollId, userId]
         );
 
         if (suggestionCount.rows[0].count >= 2) {
@@ -529,7 +524,6 @@ const addTimeOption = async (req, res) => {
             });
         }
 
-        // Prevent duplicate date/time options
         const duplicate = await client.query(
             `SELECT 1 FROM poll_options
              WHERE poll_id = $1
@@ -547,12 +541,13 @@ const addTimeOption = async (req, res) => {
             });
         }
 
-        // Insert suggestion
         const optionResult = await client.query(
             `INSERT INTO poll_options
-                (poll_id, option_text, proposed_by, proposed_at)
-             VALUES ($1, $2, $3, $4)
-             RETURNING id, option_text, proposed_by, proposed_at`,
+                (poll_id, option_text, proposed_by,
+                 proposed_at, is_initial)
+             VALUES ($1, $2, $3, $4, FALSE)
+             RETURNING id, option_text, proposed_by,
+                       proposed_at, is_initial`,
             [
                 pollId,
                 normalizedDate.toISOString(),
@@ -576,18 +571,15 @@ const addTimeOption = async (req, res) => {
             message: "Time suggestion added successfully.",
             option
         });
-    }
-    catch (err) {
+    } catch (err) {
         if (client && transactionStarted) {
             try {
                 await client.query("ROLLBACK");
-            }
-            catch (rollbackErr) {
+            } catch (rollbackErr) {
                 console.error("Add Time Option Rollback Error:", rollbackErr);
             }
         }
 
-        // Handle database unique constraint violations
         if (err.code === "23505") {
             return res.status(409).json({
                 success: false,
@@ -601,11 +593,8 @@ const addTimeOption = async (req, res) => {
             success: false,
             message: "Failed to add time suggestion."
         });
-    }
-    finally {
-        if (client) {
-            client.release();
-        }
+    } finally {
+        if (client) client.release();
     }
 };
 
@@ -643,10 +632,16 @@ const votePoll = async (req, res) => {
         await client.query("BEGIN");
         transactionStarted = true;
 
-        // Verify poll and membership, and lock poll during voting
         const pollResult = await client.query(
-            `SELECT p.id, p.allow_multiple, p.status, p.expires_at
+            `SELECT
+                p.id,
+                p.poll_type,
+                p.allow_multiple,
+                p.status,
+                p.expires_at,
+                pl.status AS plan_status
              FROM polls p
+             JOIN plans pl ON pl.id = p.plan_id
              JOIN plan_members pm ON pm.plan_id = p.plan_id
              WHERE p.id = $1
              AND p.plan_id = $2
@@ -669,6 +664,7 @@ const votePoll = async (req, res) => {
 
         if (
             poll.status !== "open" ||
+            poll.plan_status !== "planning" ||
             (poll.expires_at && new Date(poll.expires_at) <= new Date())
         ) {
             await client.query("ROLLBACK");
@@ -676,24 +672,30 @@ const votePoll = async (req, res) => {
 
             return res.status(400).json({
                 success: false,
-                message: "This poll is closed or has expired."
+                message: "This poll is closed, expired, or its plan is no longer open."
             });
         }
 
-        if (!poll.allow_multiple && optionIds.length !== 1) {
+        // Time polls always allow only one selected option.
+        if (
+            (!poll.allow_multiple && optionIds.length !== 1) ||
+            (poll.poll_type === "time" && optionIds.length !== 1)
+        ) {
             await client.query("ROLLBACK");
             transactionStarted = false;
 
             return res.status(400).json({
                 success: false,
-                message: "This poll allows only one option per user."
+                message: poll.poll_type === "time"
+                    ? "You can vote for only one time option."
+                    : "This poll allows only one vote."
             });
         }
 
-        // Verify that every option belongs to this poll
         const optionsResult = await client.query(
             `SELECT id FROM poll_options
-             WHERE poll_id = $1 AND id = ANY($2::uuid[])`,
+             WHERE poll_id = $1
+             AND id = ANY($2::uuid[])`,
             [pollId, optionIds]
         );
 
@@ -706,41 +708,51 @@ const votePoll = async (req, res) => {
                 message: "One or more options do not belong to this poll."
             });
         }
-
-        // Replace the user's previous selections
-        await client.query(
-            `DELETE FROM votes
-             WHERE poll_id = $1 AND user_id = $2`,
-            [pollId, userId]
-        );
+        // Time polls and single-choice polls allow only one active vote.
+        // Multiple-choice polls retain the user's previous selections.
+        if (poll.poll_type === "time" || !poll.allow_multiple) {
+            await client.query(
+                `DELETE FROM votes
+         WHERE poll_id = $1 AND user_id = $2`,
+                [pollId, userId]
+            );
+        }
 
         const voteResult = await client.query(
             `INSERT INTO votes (poll_id, option_id, user_id)
-             SELECT $1, unnest($2::uuid[]), $3
-             RETURNING id, poll_id, option_id, user_id`,
+     SELECT $1, unnest($2::uuid[]), $3
+     ON CONFLICT (poll_id, option_id, user_id) DO NOTHING
+     RETURNING id, poll_id, option_id, user_id`,
             [pollId, optionIds, userId]
         );
 
         await client.query("COMMIT");
         transactionStarted = false;
 
+        // Notify all poll listeners.
         emitPlanEvent(planId, "poll-vote-updated", {
             pollId,
             message: "A vote has been submitted or updated."
         });
+
+        // Additional event for the time-poll UI.
+        if (poll.poll_type === "time") {
+            emitPlanEvent(planId, "time-vote-updated", {
+                pollId,
+                message: "A time-poll vote has been submitted or updated."
+            });
+        }
 
         return res.status(200).json({
             success: true,
             message: "Vote submitted successfully.",
             votes: voteResult.rows
         });
-    }
-    catch (err) {
+    } catch (err) {
         if (client && transactionStarted) {
             try {
                 await client.query("ROLLBACK");
-            }
-            catch (rollbackErr) {
+            } catch (rollbackErr) {
                 console.error("Vote Poll Rollback Error:", rollbackErr);
             }
         }
@@ -751,14 +763,10 @@ const votePoll = async (req, res) => {
             success: false,
             message: "Failed to submit vote."
         });
-    }
-    finally {
-        if (client) {
-            client.release();
-        }
+    } finally {
+        if (client) client.release();
     }
 };
-
 
 // Remove all votes submitted by the current user
 const removeVote = async (req, res) => {
@@ -781,10 +789,15 @@ const removeVote = async (req, res) => {
         await client.query("BEGIN");
         transactionStarted = true;
 
-        // Verify membership and lock the poll row
         const pollResult = await client.query(
-            `SELECT p.id, p.status, p.expires_at
+            `SELECT
+                p.id,
+                p.poll_type,
+                p.status,
+                p.expires_at,
+                pl.status AS plan_status
              FROM polls p
+             JOIN plans pl ON pl.id = p.plan_id
              JOIN plan_members pm ON pm.plan_id = p.plan_id
              WHERE p.id = $1
              AND p.plan_id = $2
@@ -805,9 +818,9 @@ const removeVote = async (req, res) => {
 
         const poll = pollResult.rows[0];
 
-        // Check whether poll is still open
         if (
             poll.status !== "open" ||
+            poll.plan_status !== "planning" ||
             (poll.expires_at && new Date(poll.expires_at) <= new Date())
         ) {
             await client.query("ROLLBACK");
@@ -815,11 +828,10 @@ const removeVote = async (req, res) => {
 
             return res.status(400).json({
                 success: false,
-                message: "This poll is closed or has expired."
+                message: "This poll is closed, expired, or its plan is no longer open."
             });
         }
 
-        // Delete the current user's votes
         const result = await client.query(
             `DELETE FROM votes
              WHERE poll_id = $1 AND user_id = $2
@@ -835,6 +847,13 @@ const removeVote = async (req, res) => {
                 pollId,
                 message: "A vote has been removed."
             });
+
+            if (poll.poll_type === "time") {
+                emitPlanEvent(planId, "time-vote-updated", {
+                    pollId,
+                    message: "A time-poll vote has been removed."
+                });
+            }
         }
 
         return res.status(200).json({
@@ -842,13 +861,11 @@ const removeVote = async (req, res) => {
             message: "Your vote has been removed.",
             deletedCount: result.rows.length
         });
-    }
-    catch (err) {
+    } catch (err) {
         if (client && transactionStarted) {
             try {
                 await client.query("ROLLBACK");
-            }
-            catch (rollbackErr) {
+            } catch (rollbackErr) {
                 console.error("Remove Vote Rollback Error:", rollbackErr);
             }
         }
@@ -859,14 +876,10 @@ const removeVote = async (req, res) => {
             success: false,
             message: "Failed to remove vote."
         });
-    }
-    finally {
-        if (client) {
-            client.release();
-        }
+    } finally {
+        if (client) client.release();
     }
 };
-
 
 // Finalize the selected time (only the plan creator)
 const finalizeTimePoll = async (req, res) => {
@@ -894,13 +907,14 @@ const finalizeTimePoll = async (req, res) => {
         await client.query("BEGIN");
         transactionStarted = true;
 
-        // Lock the poll and plan rows
         const pollResult = await client.query(
             `SELECT
                 p.id,
                 p.poll_type,
                 p.status,
-                pl.creator_id
+                p.expires_at,
+                pl.creator_id,
+                pl.status AS plan_status
              FROM polls p
              JOIN plans pl ON pl.id = p.plan_id
              WHERE p.id = $1
@@ -931,19 +945,23 @@ const finalizeTimePoll = async (req, res) => {
             });
         }
 
-        if (poll.poll_type !== "time" || poll.status !== "open") {
+        if (
+            poll.poll_type !== "time" ||
+            poll.status !== "open" ||
+            poll.plan_status !== "planning" ||
+            (poll.expires_at && new Date(poll.expires_at) <= new Date())
+        ) {
             await client.query("ROLLBACK");
             transactionStarted = false;
 
             return res.status(400).json({
                 success: false,
-                message: "This is not an open time poll."
+                message: "This is not an open, active time poll."
             });
         }
 
-        // Verify selected option belongs to this time poll
         const optionResult = await client.query(
-            `SELECT id, option_text, proposed_at
+            `SELECT id, option_text, proposed_at, proposed_by, is_initial
              FROM poll_options
              WHERE id = $1
              AND poll_id = $2
@@ -963,7 +981,6 @@ const finalizeTimePoll = async (req, res) => {
 
         const selectedOption = optionResult.rows[0];
 
-        // Update the plan's scheduled time
         const planUpdate = await client.query(
             `UPDATE plans
              SET scheduled_at = $1,
@@ -973,7 +990,6 @@ const finalizeTimePoll = async (req, res) => {
             [selectedOption.proposed_at, planId]
         );
 
-        // Close the time poll
         const closedPoll = await client.query(
             `UPDATE polls
              SET status = 'closed'
@@ -1008,13 +1024,11 @@ const finalizeTimePoll = async (req, res) => {
             poll: closedPoll.rows[0],
             selectedOption
         });
-    }
-    catch (err) {
+    } catch (err) {
         if (client && transactionStarted) {
             try {
                 await client.query("ROLLBACK");
-            }
-            catch (rollbackErr) {
+            } catch (rollbackErr) {
                 console.error("Finalize Time Rollback Error:", rollbackErr);
             }
         }
@@ -1025,14 +1039,10 @@ const finalizeTimePoll = async (req, res) => {
             success: false,
             message: "Failed to finalize plan date and time."
         });
-    }
-    finally {
-        if (client) {
-            client.release();
-        }
+    } finally {
+        if (client) client.release();
     }
 };
-
 
 // Close a poll (only its creator)
 const closePoll = async (req, res) => {
@@ -1074,8 +1084,7 @@ const closePoll = async (req, res) => {
             message: "Poll closed successfully.",
             poll: result.rows[0]
         });
-    }
-    catch (err) {
+    } catch (err) {
         console.error("Close Poll Error:", err);
 
         return res.status(500).json({

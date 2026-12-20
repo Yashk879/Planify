@@ -277,6 +277,9 @@ ALTER TABLE poll_options
 ALTER TABLE poll_options
     ADD COLUMN IF NOT EXISTS proposed_at TIMESTAMPTZ;
 
+ALTER TABLE poll_options
+    ADD COLUMN IF NOT EXISTS is_initial BOOLEAN NOT NULL DEFAULT FALSE;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_poll_options_unique_proposed_time
     ON poll_options(poll_id, proposed_at)
     WHERE proposed_at IS NOT NULL;

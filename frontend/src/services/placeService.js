@@ -1,9 +1,17 @@
 
 import api from "./api";
 
-export const searchPlaces = async (query) => {
+export const searchPlaces = async (
+    query,
+    page = 1,
+    pageToken = null
+) => {
     const response = await api.get("/places/search", {
-        params: { query }
+        params: {
+            query,
+            page,
+            ...(pageToken ? { pageToken } : {}),
+        },
     });
 
     return response.data;
